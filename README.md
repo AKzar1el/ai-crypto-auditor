@@ -22,6 +22,8 @@ Here is an example of the structured security report posted directly as a commen
 ## How It Works
 When a Pull Request is opened or updated, this Action scans the changed files and runs a deep security audit using the Gemini LLM. It then posts detailed reviews with severity ratings directly as comments on the Pull Request.
 
+If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (\`.sol\`), Rust/Anchor (\`.rs\`), and Move (\`.move\`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (\`.py\`, \`.js\`, \`.ts\`) for risk management bugs, calculation errors, or API misuse.

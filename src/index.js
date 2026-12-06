@@ -62,14 +62,19 @@ async function callLlm(prompt, provider, apiKey, model) {
   }
 
   const data = await response.json();
+  let report;
 
   if (cleanProvider === "gemini") {
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || "No response content.";
+    report = data.candidates?.[0]?.content?.parts?.[0]?.text;
   } else if (cleanProvider === "anthropic") {
-    return data.content?.[0]?.text || "No response content.";
+    report = data.content?.[0]?.text;
   } else {
-    return data.choices?.[0]?.message?.content || "No response content.";
+    report = data.choices?.[0]?.message?.content;
   }
+  if (typeof report !== 'string' || !report.trim()) {
+    throw new Error(`${provider} API returned no audit content.`);
+  }
+  return report;
 }
 
 function shouldExclude(filename, patternsStr) {
@@ -124,6 +129,7 @@ async function run() {
     });
 
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
+    let failedAudits = 0;
     
     for (const file of files) {
       const ext = file.filename.substring(file.filename.lastIndexOf('.'));
@@ -138,17 +144,18 @@ async function run() {
 
       core.info(`Auditing ${file.filename} using ${apiProvider}...`);
 
-      // Fetch file content
-      const { data: fileContentData } = await octokit.rest.repos.getContent({
-        owner,
-        repo,
-        path: file.filename,
-        ref: context.payload.pull_request.head.sha
-      });
+      try {
+        // Fetch file content
+        const { data: fileContentData } = await octokit.rest.repos.getContent({
+          owner,
+          repo,
+          path: file.filename,
+          ref: context.payload.pull_request.head.sha
+        });
 
-      const content = Buffer.from(fileContentData.content, 'base64').toString('utf-8');
+        const content = Buffer.from(fileContentData.content, 'base64').toString('utf-8');
 
-      const prompt = `You are an expert Web3 smart contract security auditor.
+        const prompt = `You are an expert Web3 smart contract security auditor.
 Analyze the following code for security vulnerabilities (e.g., reentrancy, flash loan attacks, overflow/underflow, access control flaws), logic issues, performance bottlenecks, or gas optimization opportunities.
 
 Format your response in professional Markdown. Use clear headings for vulnerabilities:
@@ -165,7 +172,6 @@ ${content}
 \`\`\`
 `;
 
-      try {
         const auditReport = await callLlm(prompt, apiProvider, apiKey, model);
 
         const commentBody = `### 🛡️ AI Crypto Auditor Report for \`${file.filename}\`
@@ -185,8 +191,13 @@ ${auditReport}
 
         core.info(`Audit report posted for ${file.filename}`);
       } catch (err) {
+        failedAudits++;
         core.error(`Failed to audit ${file.filename}: ${err.message}`);
       }
+    }
+
+    if (failedAudits > 0) {
+      core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
     }
 
   } catch (error) {

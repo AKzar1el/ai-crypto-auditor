@@ -9,7 +9,7 @@ assert.ok(source.startsWith(imports));
 // Execute the real action with injected imports, without loading SDKs or credentials.
 const action = new vm.Script(source.slice(imports.length), { filename: 'src/index.js' });
 
-async function runAction(files, excludePaths = '') {
+async function runAction(files, excludePaths = '', faults = {}) {
   const owner = 'test-owner';
   const repo = 'test-repo';
   const prNumber = 42;
@@ -48,6 +48,7 @@ async function runAction(files, excludePaths = '') {
           assert.ok(files.some(file => file.filename === args.path),
             `getContent must use a changed filename, received ${args.path}`);
           assert.equal(args.ref, headSha);
+          if (args.path === faults.contentPath) throw new Error('Mock retrieval failure');
           return { data: { content: Buffer.from(code).toString('base64') } };
         } },
         issues: { async createComment(args) {
@@ -70,14 +71,22 @@ async function runAction(files, excludePaths = '') {
   };
   const fetch = async (url, options) => {
     calls.fetch.push({ url, options });
+    if (calls.fetch.length === 1 && faults.providerFailure) {
+      return { ok: false, status: 503, text: async () => 'Mock provider failure' };
+    }
+    if (calls.fetch.length === 1 && faults.emptyReport) {
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '   ' } }] }) };
+    }
     return { ok: true, json: async () => ({ choices: [{ message: { content: report } }] }) };
   };
 
   await action.runInNewContext({ core, github, Buffer, fetch });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  assert.deepEqual(recorded.failures, []);
-  assert.deepEqual(recorded.errors, []);
+  if (!faults.contentPath && !faults.providerFailure && !faults.emptyReport) {
+    assert.deepEqual(recorded.failures, []);
+    assert.deepEqual(recorded.errors, []);
+  }
   assert.ok(recorded.list.length > 0);
   for (const request of recorded.list) {
     assert.equal(request.owner, owner);
@@ -145,3 +154,25 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.fetch.length, 2);
   assert.equal(calls.comments.length, 2);
 });
+
+for (const [name, faults] of [
+  ['retrieval failure', { contentPath: 'contracts/First.sol' }],
+  ['provider failure', { providerFailure: true }],
+  ['empty provider response', { emptyReport: true }],
+]) {
+  test(`fails the action after ${name} but audits remaining files`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', faults);
+    assert.deepEqual(calls.content.map(({ path }) => path), [
+      'contracts/First.sol', 'contracts/Second.sol',
+    ]);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.comments[0].body.includes('contracts/Second.sol'));
+    assert.equal(calls.errors.length, 1);
+    assert.ok(calls.errors[0].includes('contracts/First.sol'));
+    assert.equal(calls.failures.length, 1);
+    assert.match(calls.failures[0], /1 file audit/);
+  });
+}
