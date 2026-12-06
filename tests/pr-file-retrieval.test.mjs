@@ -25,6 +25,14 @@ async function runAction(files, excludePaths = '', faults = {}) {
   files = files.map(file => ({ sha: gitBlobSha(code), ...file }));
   const report = '## LOW\nMock audit report';
   const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [] };
+  const failGitHub = (stage, count) => {
+    if (faults.githubFailure?.stage === stage && count === (faults.githubFailure.count ?? 1)) {
+      throw Object.assign(new Error('Sensitive SDK details: offline-github-token and confidential audit text'), {
+        status: faults.githubFailure.status,
+        response: { data: 'Sensitive response body' },
+      });
+    }
+  };
   const inputs = {
     'github-token': 'offline-github-token',
     'api-key': 'offline-api-key',
@@ -47,6 +55,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
       const octokit = { rest: {
         pulls: { async get(args) {
           calls.snapshots.push(args);
+          failGitHub('snapshot', calls.snapshots.length);
           assert.deepEqual(JSON.parse(JSON.stringify(args)), { owner, repo, pull_number: prNumber });
           return { data: {
             head: { sha: headSha }, base: { sha: baseSha }, changed_files: files.length,
@@ -54,12 +63,14 @@ async function runAction(files, excludePaths = '', faults = {}) {
           } };
         }, async listFiles(args) {
           calls.list.push(args);
+          failGitHub('listing', calls.list.length);
           const page = args.page || 1;
           const pageSize = args.per_page || 30;
           return { data: files.slice((page - 1) * pageSize, page * pageSize) };
         } },
         repos: { async getContent(args) {
           calls.content.push(args);
+          failGitHub('retrieval', calls.content.length);
           assert.ok(files.some(file => file.filename === args.path),
             `getContent must use a changed filename, received ${args.path}`);
           assert.equal(args.ref, headSha);
@@ -69,6 +80,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
         } },
         issues: { async createComment(args) {
           calls.comments.push(args);
+          failGitHub('publication', calls.comments.length);
           return { data: {} };
         } },
       } };
@@ -121,7 +133,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -303,6 +315,42 @@ test('fails if the revision changes during the last comment request', async () =
   assert.equal(calls.failures.length, 1);
   assert.match(calls.failures[0], /revision changed/);
 });
+
+for (const [stage, count, status, diagnostic, expectedFetches] of [
+  ['snapshot', 1, 403, 'GitHub PR snapshot request failed (HTTP 403).', 0],
+  ['listing', 1, 502, 'GitHub changed-file listing failed (HTTP 502).', 0],
+  ['snapshot', 3, undefined, 'GitHub PR snapshot request failed.', 1],
+]) {
+  test(`sanitizes fatal GitHub ${stage} failure at request ${count}`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { githubFailure: { stage, count, status }, snapshotFailure: true });
+    assert.deepEqual(calls.failures, [diagnostic]);
+    assert.equal(calls.fetch.length, expectedFetches);
+    assert.deepEqual(calls.comments, []);
+    assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Sensitive|offline-github-token|confidential audit text/);
+  });
+}
+
+for (const [stage, status, diagnostic, expectedFetches, expectedComments] of [
+  ['retrieval', 404, 'GitHub file retrieval failed (HTTP 404).', 1, 1],
+  ['publication', 422, 'GitHub report publication failed (HTTP 422).', 2, 2],
+  ['publication', '422 Sensitive status', 'GitHub report publication failed.', 2, 2],
+]) {
+  test(`sanitizes individual GitHub ${stage} failure (${status}) and continues auditing`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { githubFailure: { stage, status } });
+    assert.equal(calls.fetch.length, expectedFetches);
+    assert.equal(calls.comments.length, expectedComments);
+    assert.match(calls.comments.at(-1).body, /contracts\/Second\.sol/);
+    assert.deepEqual(calls.errors, [`Failed to audit contracts/First.sol: ${diagnostic}`]);
+    assert.match(calls.failures[0], /1 file audit/);
+    assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Sensitive|offline-github-token|confidential audit text/);
+  });
+}
 
 for (const [name, data] of [
   ['non-file response', { type: 'dir', encoding: 'base64', size: 0, content: '' }],

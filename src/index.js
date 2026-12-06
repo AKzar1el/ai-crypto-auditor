@@ -114,6 +114,18 @@ async function callLlm(prompt, provider, apiKey, model) {
   return report;
 }
 
+async function githubRequest(operation, request) {
+  try {
+    return await request();
+  } catch (error) {
+    // SDK errors can include request details, response bodies, or confidential audit text.
+    const status = error?.status;
+    const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599
+      ? ` (HTTP ${status})` : '';
+    throw new Error(`GitHub ${operation} failed${httpStatus}.`);
+  }
+}
+
 function matchesGlob(value, pattern) {
   // Match only the supported glob operators, without compiling user input as regex.
   const chars = Array.from(value);
@@ -214,7 +226,7 @@ async function run() {
     const pullRequest = { owner, repo, pull_number: prNumber };
 
     const checkSnapshot = async () => {
-      const { data } = await octokit.rest.pulls.get(pullRequest);
+      const { data } = await githubRequest('PR snapshot request', () => octokit.rest.pulls.get(pullRequest));
       if (!headSha || !baseSha || data?.head?.sha !== headSha || data?.base?.sha !== baseSha) {
         throw new Error('Pull request revision changed or is unavailable; rerun the audit for the current revision.');
       }
@@ -227,10 +239,10 @@ async function run() {
     core.info(`Fetching files changed in PR #${prNumber}...`);
     // listFiles is not commit-pinned; reject stale or incomplete enumeration before auditing.
     const expectedFileCount = await checkSnapshot();
-    const files = await octokit.paginate(octokit.rest.pulls.listFiles, {
+    const files = await githubRequest('changed-file listing', () => octokit.paginate(octokit.rest.pulls.listFiles, {
       ...pullRequest,
       per_page: 100
-    });
+    }));
     const finalFileCount = await checkSnapshot();
     if (expectedFileCount !== finalFileCount || files.length !== expectedFileCount ||
         new Set(files.map(file => file.filename)).size !== files.length) {
@@ -263,12 +275,12 @@ async function run() {
       let auditReport;
       try {
         // Fetch file content
-        const { data: fileContentData } = await octokit.rest.repos.getContent({
+        const { data: fileContentData } = await githubRequest('file retrieval', () => octokit.rest.repos.getContent({
           owner,
           repo,
           path: file.filename,
           ref: headSha
-        });
+        }));
 
         const content = decodeFileContent(fileContentData, file.sha);
 
@@ -310,12 +322,12 @@ ${auditReport}
 `;
 
         // Post comment to PR
-        await octokit.rest.issues.createComment({
+        await githubRequest('report publication', () => octokit.rest.issues.createComment({
           owner,
           repo,
           issue_number: prNumber,
           body: commentBody
-        });
+        }));
 
         core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
