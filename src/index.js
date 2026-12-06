@@ -179,14 +179,33 @@ async function run() {
     const prNumber = context.payload.pull_request.number;
     const owner = context.repo.owner;
     const repo = context.repo.repo;
+    const headSha = context.payload.pull_request.head?.sha;
+    const baseSha = context.payload.pull_request.base?.sha;
+    const pullRequest = { owner, repo, pull_number: prNumber };
+
+    const checkSnapshot = async () => {
+      const { data } = await octokit.rest.pulls.get(pullRequest);
+      if (!headSha || !baseSha || data?.head?.sha !== headSha || data?.base?.sha !== baseSha) {
+        throw new Error('Pull request revision changed or is unavailable; rerun the audit for the current revision.');
+      }
+      if (!Number.isSafeInteger(data.changed_files) || data.changed_files < 0) {
+        throw new Error('GitHub returned an invalid changed-file count.');
+      }
+      return data.changed_files;
+    };
 
     core.info(`Fetching files changed in PR #${prNumber}...`);
+    // listFiles is not commit-pinned; reject stale or incomplete enumeration before auditing.
+    const expectedFileCount = await checkSnapshot();
     const files = await octokit.paginate(octokit.rest.pulls.listFiles, {
-      owner,
-      repo,
-      pull_number: prNumber,
+      ...pullRequest,
       per_page: 100
     });
+    const finalFileCount = await checkSnapshot();
+    if (expectedFileCount !== finalFileCount || files.length !== expectedFileCount ||
+        new Set(files.map(file => file.filename)).size !== files.length) {
+      throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+    }
 
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
     let failedAudits = 0;
@@ -210,7 +229,7 @@ async function run() {
           owner,
           repo,
           path: file.filename,
-          ref: context.payload.pull_request.head.sha
+          ref: headSha
         });
 
         const content = decodeFileContent(fileContentData);

@@ -14,9 +14,10 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const repo = 'test-repo';
   const prNumber = 42;
   const headSha = '0123456789abcdef0123456789abcdef01234567';
+  const baseSha = 'abcdef0123456789abcdef0123456789abcdef01';
   const code = 'contract ChangedContract {}';
   const report = '## LOW\nMock audit report';
-  const calls = { list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [] };
+  const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [] };
   const inputs = {
     'github-token': 'offline-github-token',
     'api-key': 'offline-api-key',
@@ -32,12 +33,19 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const github = {
     context: {
       repo: { owner, repo },
-      payload: { pull_request: { number: prNumber, head: { sha: headSha } } },
+      payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
     getOctokit(token) {
       assert.equal(token, inputs['github-token']);
       const octokit = { rest: {
-        pulls: { async listFiles(args) {
+        pulls: { async get(args) {
+          calls.snapshots.push(args);
+          assert.deepEqual(JSON.parse(JSON.stringify(args)), { owner, repo, pull_number: prNumber });
+          return { data: {
+            head: { sha: headSha }, base: { sha: baseSha }, changed_files: files.length,
+            ...faults.snapshots?.[calls.snapshots.length - 1],
+          } };
+        }, async listFiles(args) {
           calls.list.push(args);
           const page = args.page || 1;
           const pageSize = args.per_page || 30;
@@ -105,7 +113,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -170,6 +178,7 @@ test('audits files beyond the first page of a large pull request', async () => {
   files[0] = { filename: 'contracts/First.sol', status: 'modified' };
   files.push({ filename: 'contracts/Last.sol', status: 'added' });
   const { calls } = await runAction(files);
+  assert.equal(calls.snapshots.length, 2);
   assert.deepEqual(calls.list.map(({ page, per_page }) => ({ page, per_page })), [
     { page: 1, per_page: 100 }, { page: 2, per_page: 100 },
   ]);
@@ -178,6 +187,37 @@ test('audits files beyond the first page of a large pull request', async () => {
   ]);
   assert.equal(calls.fetch.length, 2);
   assert.equal(calls.comments.length, 2);
+});
+
+for (const [name, snapshots, expectedLists, diagnostic] of [
+  ['stale head before pagination', [{ head: { sha: 'different-head' } }], 0, /revision changed/],
+  ['changed head during pagination', [{}, { head: { sha: 'different-head' } }], 1, /revision changed/],
+  ['changed base during pagination', [{}, { base: { sha: 'different-base' } }], 1, /revision changed/],
+  ['invalid changed-file count', [{ changed_files: null }], 0, /changed-file count/],
+  ['changing file count', [{}, { changed_files: 2 }], 1, /incomplete.*file list/i],
+  ['truncated file list', [{ changed_files: 3001 }, { changed_files: 3001 }], 1, /incomplete.*file list/i],
+]) {
+  test(`fails closed for ${name} before sending any source`, async () => {
+    const { calls } = await runAction([{ filename: 'contracts/Token.sol', status: 'modified' }], '', {
+      snapshots, snapshotFailure: true,
+    });
+    assert.equal(calls.list.length, expectedLists);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.equal(calls.failures.length, 1);
+    assert.match(calls.failures[0], diagnostic);
+  });
+}
+
+test('rejects duplicate entries in the changed-file list', async () => {
+  const file = { filename: 'contracts/Token.sol', status: 'modified' };
+  const { calls } = await runAction([file, file], '', { snapshotFailure: true });
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.equal(calls.failures.length, 1);
+  assert.match(calls.failures[0], /incomplete.*file list/i);
 });
 
 for (const [name, data] of [
