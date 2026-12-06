@@ -34,6 +34,8 @@ The action rechecks the revision and changed-file count before publishing each r
 
 Filenames containing control characters, workflow-command delimiters, or Markdown code-span delimiters are escaped in logs, audit prompts, and report headings. File retrieval and exclusion matching still use the original repository path.
 
+Audit instructions are sent separately from the JSON-encoded filename and source text using each provider's system-instruction mechanism. The model is instructed to treat file contents as untrusted data rather than commands. This is a prompt-injection mitigation, not a guarantee of model behavior; review AI-generated findings before relying on them.
+
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
 Gemini authentication uses the `x-goog-api-key` request header, not a URL query parameter. For Gemini, specify a bare model ID (for example, `gemini-2.5-flash`), not a full URL or a `models/` path. Invalid model IDs fail before any PR files are retrieved.
