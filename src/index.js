@@ -51,17 +51,37 @@ async function callLlm(prompt, provider, apiKey, model) {
     };
   }
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body)
-  });
-
-  if (!response.ok) {
-    throw new Error(`${provider} API returned ${response.status}: ${await response.text()}`);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+      redirect: "error"
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new Error(`${provider} API request timed out.`);
+    }
+    // Transport errors can include request URLs or other sensitive details.
+    throw new Error(`${provider} API request failed.`);
   }
 
-  const data = await response.json();
+  if (!response.ok) {
+    // Provider error bodies can echo credentials or confidential source code.
+    throw new Error(`${provider} API returned HTTP ${response.status}.`);
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new Error(`${provider} API request timed out.`);
+    }
+    throw new Error(`${provider} API returned an unreadable JSON response.`);
+  }
   let report;
 
   if (cleanProvider === "gemini") {

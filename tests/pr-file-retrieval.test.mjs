@@ -72,7 +72,19 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const fetch = async (url, options) => {
     calls.fetch.push({ url, options });
     if (calls.fetch.length === 1 && faults.providerFailure) {
-      return { ok: false, status: 503, text: async () => 'Mock provider failure' };
+      return { ok: false, status: 503, text: async () => 'Sensitive provider failure: offline-api-key' };
+    }
+    if (calls.fetch.length === 1 && faults.transportFailure) {
+      throw new Error('Sensitive request URL: offline-api-key');
+    }
+    if (calls.fetch.length === 1 && faults.timeout) {
+      throw new DOMException('Sensitive timeout details: offline-api-key', 'TimeoutError');
+    }
+    if (calls.fetch.length === 1 && faults.invalidJson) {
+      return { ok: true, json: async () => { throw new SyntaxError('Sensitive response: offline-api-key'); } };
+    }
+    if (calls.fetch.length === 1 && faults.bodyTimeout) {
+      return { ok: true, json: async () => { throw new DOMException('Sensitive response: offline-api-key', 'AbortError'); } };
     }
     if (calls.fetch.length === 1 && faults.emptyReport) {
       return { ok: true, json: async () => ({ choices: [{ message: { content: '   ' } }] }) };
@@ -84,11 +96,12 @@ async function runAction(files, excludePaths = '', faults = {}) {
     }) };
   };
 
-  await action.runInNewContext({ core, github, Buffer, fetch });
+  const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
+  await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider) return { calls: recorded };
-  if (!faults.contentPath && !faults.providerFailure && !faults.emptyReport) {
+  if (!faults.contentPath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -117,6 +130,8 @@ for (const file of [
     assert.deepEqual(calls.content, [{ owner, repo, path: file.filename, ref: headSha }]);
     assert.equal(calls.fetch.length, 1);
     assert.equal(calls.fetch[0].options.method, 'POST');
+    assert.deepEqual(calls.fetch[0].options.signal, { timeoutMs: 60_000 });
+    assert.equal(calls.fetch[0].options.redirect, 'error');
     const prompt = JSON.parse(calls.fetch[0].options.body).messages[0].content;
     assert.ok(prompt.includes(`File to audit: ${file.filename}`));
     assert.ok(prompt.includes(code));
@@ -210,5 +225,27 @@ for (const [name, faults] of [
     assert.ok(calls.errors[0].includes('contracts/First.sol'));
     assert.equal(calls.failures.length, 1);
     assert.match(calls.failures[0], /1 file audit/);
+  });
+}
+
+for (const [name, faults, diagnostic] of [
+  ['HTTP failure', { providerFailure: true }, /HTTP 503/],
+  ['transport failure', { transportFailure: true }, /API request failed/],
+  ['request timeout', { timeout: true }, /API request timed out/],
+  ['invalid JSON', { invalidJson: true }, /unreadable JSON response/],
+  ['response timeout', { bodyTimeout: true }, /API request timed out/],
+]) {
+  test(`sanitizes ${name} and continues auditing remaining files`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', faults);
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.comments[0].body.includes('contracts/Second.sol'));
+    assert.equal(calls.errors.length, 1);
+    assert.match(calls.errors[0], diagnostic);
+    assert.equal(calls.failures.length, 1);
+    assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /offline-api-key|Sensitive/);
   });
 }
