@@ -88,12 +88,16 @@ async function runAction(files, excludePaths = '', faults = {}) {
       return { ok: true, json: async () => { throw new DOMException('Sensitive response: offline-api-key', 'AbortError'); } };
     }
     if (calls.fetch.length === 1 && faults.emptyReport) {
-      return { ok: true, json: async () => ({ choices: [{ message: { content: '   ' } }] }) };
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '   ' } }] }) };
+    }
+    if (calls.fetch.length === 1 && faults.responseOverride) {
+      return { ok: true, json: async () => faults.responseOverride };
     }
     return { ok: true, json: async () => ({
-      choices: [{ message: { content: report } }],
-      candidates: [{ content: { parts: [{ text: report }] } }],
-      content: [{ text: report }],
+      choices: [{ finish_reason: 'stop', message: { content: report } }],
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: report }] } }],
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: report }],
     }) };
   };
 
@@ -102,7 +106,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -226,6 +230,53 @@ test('rejects an unsupported provider before retrieving code or contacting any A
   assert.equal(calls.failures.length, 1);
   assert.match(calls.failures[0], /Unsupported api-provider/);
 });
+
+for (const [provider, responseOverride] of [
+  ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['anthropic', { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Partial report' }] }],
+  ...['openai', 'deepseek', 'groq', 'openrouter'].map(provider => [provider, {
+    choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
+  }]),
+  ['openai', { choices: [{ finish_reason: 'content_filter', message: { content: 'Partial report' } }] }],
+  ['openai', { choices: [{ message: { content: 'Partial report' } }] }],
+  ['gemini', { candidates: [{ content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['anthropic', { content: [{ type: 'text', text: 'Partial report' }] }],
+]) {
+  test(`rejects an incomplete ${provider} response (${JSON.stringify(responseOverride)})`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { provider, responseOverride });
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.comments[0].body.includes('contracts/Second.sol'));
+    assert.doesNotMatch(calls.comments[0].body, /Partial report/);
+    assert.equal(calls.errors.length, 1);
+    assert.match(calls.errors[0], /did not complete the audit response/);
+    assert.equal(calls.failures.length, 1);
+  });
+}
+
+for (const [provider, responseOverride] of [
+  ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [
+    { thought: true, text: 'Internal reasoning' }, { text: 'First finding' }, { text: 'Second finding' },
+  ] } }] }],
+  ['anthropic', { stop_reason: 'end_turn', content: [
+    { type: 'thinking', thinking: 'Internal reasoning' },
+    { type: 'text', text: 'First finding' }, { type: 'text', text: 'Second finding' },
+  ] }],
+]) {
+  test(`preserves all final ${provider} text blocks without internal reasoning`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/Token.sol', status: 'modified' },
+    ], '', { provider, responseOverride });
+    assert.deepEqual(calls.errors, []);
+    assert.deepEqual(calls.failures, []);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /First finding\nSecond finding/);
+    assert.doesNotMatch(calls.comments[0].body, /Internal reasoning/);
+  });
+}
 
 for (const [provider, hostname] of [
   [' GEMINI ', 'generativelanguage.googleapis.com'],

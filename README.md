@@ -28,6 +28,8 @@ Source files must be returned by GitHub as complete, base64-encoded UTF-8 conten
 
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
+An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.
+
 The `api-provider` input accepts `gemini` (default), `openai`, `anthropic`, `deepseek`, `groq`, and `openrouter`. Provider names are case-insensitive. An unsupported provider fails before any PR files are retrieved or any LLM API is contacted; the action never falls back to another provider on a typo.
 
 ## Niche Opportunities

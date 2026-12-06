@@ -85,11 +85,27 @@ async function callLlm(prompt, provider, apiKey, model) {
   let report;
 
   if (cleanProvider === "gemini") {
-    report = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const candidate = data?.candidates?.[0];
+    if (candidate?.finishReason !== 'STOP') {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
+    const parts = candidate.content?.parts;
+    report = Array.isArray(parts) ? parts
+      .filter(part => part?.thought !== true && typeof part?.text === 'string')
+      .map(part => part.text).join('\n') : undefined;
   } else if (cleanProvider === "anthropic") {
-    report = data.content?.[0]?.text;
+    if (!['end_turn', 'stop_sequence'].includes(data?.stop_reason)) {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
+    report = Array.isArray(data.content) ? data.content
+      .filter(block => block?.type === 'text' && typeof block.text === 'string')
+      .map(block => block.text).join('\n') : undefined;
   } else {
-    report = data.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    if (choice?.finish_reason !== 'stop') {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
+    report = choice.message?.content;
   }
   if (typeof report !== 'string' || !report.trim()) {
     throw new Error(`${provider} API returned no audit content.`);
