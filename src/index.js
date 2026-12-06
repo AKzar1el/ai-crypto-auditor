@@ -112,6 +112,26 @@ function shouldExclude(filename, patternsStr) {
   });
 }
 
+function decodeFileContent(data) {
+  if (data?.type !== 'file' || data.encoding !== 'base64' ||
+      typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
+    throw new Error('GitHub file content is unavailable or not a base64-encoded file.');
+  }
+
+  // GitHub wraps base64 lines; Buffer alone would silently accept malformed input.
+  const encoded = data.content.replace(/[\r\n]/g, '');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length !== data.size || bytes.toString('base64') !== encoded) {
+    throw new Error('GitHub file content is incomplete or invalid base64.');
+  }
+
+  const content = bytes.toString('utf8');
+  if (!Buffer.from(content, 'utf8').equals(bytes)) {
+    throw new Error('GitHub file content is not valid UTF-8.');
+  }
+  return content;
+}
+
 async function run() {
   try {
     const githubToken = core.getInput('github-token');
@@ -177,7 +197,7 @@ async function run() {
           ref: context.payload.pull_request.head.sha
         });
 
-        const content = Buffer.from(fileContentData.content, 'base64').toString('utf-8');
+        const content = decodeFileContent(fileContentData);
 
         const prompt = `You are an expert Web3 smart contract security auditor.
 Analyze the following code for security vulnerabilities (e.g., reentrancy, flash loan attacks, overflow/underflow, access control flaws), logic issues, performance bottlenecks, or gas optimization opportunities.

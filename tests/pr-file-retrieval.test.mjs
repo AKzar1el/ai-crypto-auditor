@@ -49,7 +49,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
             `getContent must use a changed filename, received ${args.path}`);
           assert.equal(args.ref, headSha);
           if (args.path === faults.contentPath) throw new Error('Mock retrieval failure');
-          return { data: { content: Buffer.from(code).toString('base64') } };
+          if (args.path === faults.contentOverridePath) return { data: faults.contentOverrideData };
+          return { data: { type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: Buffer.from(code).toString('base64') } };
         } },
         issues: { async createComment(args) {
           calls.comments.push(args);
@@ -101,7 +102,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider) return { calls: recorded };
-  if (!faults.contentPath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -174,6 +175,45 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.fetch.length, 2);
   assert.equal(calls.comments.length, 2);
 });
+
+for (const [name, data] of [
+  ['non-file response', { type: 'dir', encoding: 'base64', size: 0, content: '' }],
+  ['unavailable content', { type: 'file', encoding: 'none', size: 1000001, content: '' }],
+  ['invalid base64', { type: 'file', encoding: 'base64', size: 1, content: 'YQ==!' }],
+  ['truncated content', { type: 'file', encoding: 'base64', size: 2, content: 'YQ==' }],
+  ['invalid UTF-8', { type: 'file', encoding: 'base64', size: 1, content: '/w==' }],
+]) {
+  test(`rejects ${name} without sending it to the provider and audits remaining files`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { contentOverridePath: 'contracts/First.sol', contentOverrideData: data });
+    assert.equal(calls.content.length, 2);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.comments[0].body.includes('contracts/Second.sol'));
+    assert.match(calls.errors[0], /file content/i);
+    assert.match(calls.failures[0], /1 file audit/);
+  });
+}
+
+for (const code of ['', 'contract Token {} // \u03bb']) {
+  test(`accepts valid ${code ? 'line-wrapped Unicode' : 'empty'} file content`, async () => {
+    const bytes = Buffer.from(code, 'utf8');
+    const encoded = bytes.toString('base64').replace(/(.{4})/g, '$1\r\n');
+    const { calls } = await runAction([
+      { filename: 'contracts/Token.sol', status: 'modified' },
+    ], '', { contentOverridePath: 'contracts/Token.sol', contentOverrideData: {
+      type: 'file', encoding: 'base64', size: bytes.length, content: encoded,
+    } });
+    assert.deepEqual(calls.errors, []);
+    assert.deepEqual(calls.failures, []);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    const prompt = JSON.parse(calls.fetch[0].options.body).messages[0].content;
+    assert.ok(prompt.includes(`\`\`\`\n${code}\n\`\`\``));
+  });
+}
 
 test('rejects an unsupported provider before retrieving code or contacting any API', async () => {
   const { calls } = await runAction([
