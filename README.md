@@ -24,6 +24,8 @@ When a Pull Request is opened or updated, this Action scans the changed files an
 
 If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
 
+The `api-provider` input accepts `gemini` (default), `openai`, `anthropic`, `deepseek`, `groq`, and `openrouter`. Provider names are case-insensitive. An unsupported provider fails before any PR files are retrieved or any LLM API is contacted; the action never falls back to another provider on a typo.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (\`.sol\`), Rust/Anchor (\`.rs\`), and Move (\`.move\`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (\`.py\`, \`.js\`, \`.ts\`) for risk management bugs, calculation errors, or API misuse.

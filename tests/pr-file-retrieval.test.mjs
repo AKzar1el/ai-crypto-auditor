@@ -20,7 +20,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const inputs = {
     'github-token': 'offline-github-token',
     'api-key': 'offline-api-key',
-    'api-provider': 'openai',
+    'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
   };
   const core = {
@@ -77,12 +77,17 @@ async function runAction(files, excludePaths = '', faults = {}) {
     if (calls.fetch.length === 1 && faults.emptyReport) {
       return { ok: true, json: async () => ({ choices: [{ message: { content: '   ' } }] }) };
     }
-    return { ok: true, json: async () => ({ choices: [{ message: { content: report } }] }) };
+    return { ok: true, json: async () => ({
+      choices: [{ message: { content: report } }],
+      candidates: [{ content: { parts: [{ text: report }] } }],
+      content: [{ text: report }],
+    }) };
   };
 
   await action.runInNewContext({ core, github, Buffer, fetch });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
+  if (faults.invalidProvider) return { calls: recorded };
   if (!faults.contentPath && !faults.providerFailure && !faults.emptyReport) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -154,6 +159,37 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.fetch.length, 2);
   assert.equal(calls.comments.length, 2);
 });
+
+test('rejects an unsupported provider before retrieving code or contacting any API', async () => {
+  const { calls } = await runAction([
+    { filename: 'contracts/Token.sol', status: 'modified' },
+  ], '', { provider: 'open-ai', invalidProvider: true });
+  assert.deepEqual(calls.list, []);
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.equal(calls.failures.length, 1);
+  assert.match(calls.failures[0], /Unsupported api-provider/);
+});
+
+for (const [provider, hostname] of [
+  [' GEMINI ', 'generativelanguage.googleapis.com'],
+  ['openai', 'api.openai.com'],
+  ['anthropic', 'api.anthropic.com'],
+  ['deepseek', 'api.deepseek.com'],
+  ['groq', 'api.groq.com'],
+  ['openrouter', 'openrouter.ai'],
+  ['', 'generativelanguage.googleapis.com'],
+]) {
+  test(`routes provider ${JSON.stringify(provider)} only to ${hostname}`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/Token.sol', status: 'modified' },
+    ], '', { provider });
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(new URL(calls.fetch[0].url).hostname, hostname);
+    assert.equal(calls.comments.length, 1);
+  });
+}
 
 for (const [name, faults] of [
   ['retrieval failure', { contentPath: 'contracts/First.sol' }],

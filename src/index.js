@@ -95,7 +95,11 @@ function shouldExclude(filename, patternsStr) {
 async function run() {
   try {
     const githubToken = core.getInput('github-token');
-    const apiProvider = core.getInput('api-provider') || 'gemini';
+    const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
+    // Fail closed rather than sending source code and credentials to a different provider.
+    if (!['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter'].includes(apiProvider)) {
+      throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
+    }
     
     // Support backwards compatibility for gemini-api-key
     const apiKey = core.getInput('api-key') || core.getInput('gemini-api-key');
