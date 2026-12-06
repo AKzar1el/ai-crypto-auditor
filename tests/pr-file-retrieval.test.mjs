@@ -135,7 +135,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -406,6 +406,52 @@ for (const code of ['', 'contract Token {} // \u03bb']) {
     assert.equal(calls.comments.length, 1);
     const auditData = JSON.parse(JSON.parse(calls.fetch[0].options.body).messages[1].content);
     assert.equal(auditData.source, code);
+  });
+}
+
+for (const credential of ['offline-api-key', 'offline-github-token']) {
+  test(`blocks a configured credential in source before sending it to the provider (${credential})`, async () => {
+    const filename = 'contracts/First.sol';
+    const content = `// ${credential}\ncontract First {}`;
+    const { calls } = await runAction([
+      { filename, status: 'modified', sha: gitBlobSha(content) },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { contentOverridePath: filename, contentOverrideData: {
+      type: 'file', encoding: 'base64', size: Buffer.byteLength(content), content: Buffer.from(content).toString('base64'),
+    } });
+    assert.equal(calls.content.length, 2);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Second\.sol/);
+    assert.match(calls.errors[0], /Source contained a configured credential/);
+    assert.equal(calls.failures.length, 1);
+    assert.ok([...calls.info, ...calls.errors, ...calls.failures, calls.comments[0].body, calls.fetch[0].options.body]
+      .every(message => !message.includes(credential)));
+  });
+
+  test(`blocks a configured credential in an eligible filename without logging it (${credential})`, async () => {
+    const { calls } = await runAction([
+      { filename: `contracts/${credential}.sol`, status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { credentialFilename: true });
+    assert.equal(calls.content.length, 1);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.errors[0], /Filename contained a configured credential/);
+    assert.equal(calls.failures.length, 1);
+    assert.ok([...calls.info, ...calls.errors, ...calls.failures, calls.comments[0].body, calls.fetch[0].options.body]
+      .every(message => !message.includes(credential)));
+  });
+
+  test(`does not log a configured credential in an excluded filename (${credential})`, async () => {
+    const { calls } = await runAction([
+      { filename: `vendor/${credential}.sol`, status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], 'vendor/*');
+    assert.equal(calls.content.length, 1);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.info.every(message => !message.includes(credential)));
   });
 }
 

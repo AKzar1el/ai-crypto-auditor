@@ -44,7 +44,7 @@ GitHub API failure diagnostics identify the failed operation and HTTP status whe
 
 An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.
 
-Before publishing a report, the action rejects any provider response containing the exact configured LLM API key or GitHub token. The credential is not included in the diagnostic, and the remaining eligible files are still audited. This check is defense in depth, not a general detector for secrets in source code or encoded credentials.
+Before sending source to the LLM, the action rejects eligible files whose filename or decoded source contains the exact configured LLM API key or GitHub token. Credential-bearing filenames are omitted from diagnostics, including when a file is excluded. Before publishing a report, the action also rejects provider responses containing either configured credential. A rejected audit counts as a file failure, and the remaining eligible files are still audited. These checks are defense in depth, not general secret scanning or detection of encoded credentials.
 
 The `api-provider` input accepts `gemini` (default), `openai`, `anthropic`, `deepseek`, `groq`, and `openrouter`. Provider names are case-insensitive. An unsupported provider fails before any PR files are retrieved or any LLM API is contacted; the action never falls back to another provider on a typo.
 

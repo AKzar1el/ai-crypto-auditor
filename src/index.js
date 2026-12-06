@@ -220,6 +220,8 @@ async function run() {
     if (!apiKey) {
       throw new Error("Missing API Key input.");
     }
+    const containsConfiguredCredential = text => [apiKey, githubToken]
+      .some(secret => secret && text.includes(secret));
 
     const excludePaths = core.getInput('exclude-paths');
     
@@ -285,8 +287,15 @@ async function run() {
       }
 
       const displayFilename = formatFilename(file.filename);
+      const sensitiveFilename = containsConfiguredCredential(file.filename) ||
+        containsConfiguredCredential(displayFilename);
       if (shouldExclude(file.filename, excludePaths)) {
-        core.info(`Skipping excluded file: ${displayFilename}`);
+        core.info(sensitiveFilename ? 'Skipping excluded file.' : `Skipping excluded file: ${displayFilename}`);
+        continue;
+      }
+      if (sensitiveFilename) {
+        failedAudits++;
+        core.error('Filename contained a configured credential; file was not audited.');
         continue;
       }
 
@@ -303,11 +312,14 @@ async function run() {
         }));
 
         const content = decodeFileContent(fileContentData, file.sha);
+        if (containsConfiguredCredential(content)) {
+          throw new Error('Source contained a configured credential; file was not sent to the provider.');
+        }
 
         const auditData = JSON.stringify({ filename: displayFilename, source: content });
         auditReport = await callLlm(auditData, apiProvider, apiKey, model);
         // A successful provider response is still untrusted and may reflect credentials.
-        if ([apiKey, githubToken].some(secret => secret && auditReport.includes(secret))) {
+        if (containsConfiguredCredential(auditReport)) {
           throw new Error('Audit response contained a configured credential; report was not published.');
         }
       } catch (err) {
