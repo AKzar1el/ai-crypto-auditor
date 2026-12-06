@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const imports = "import core from '@actions/core';\nimport github from '@actions/github';\n";
 assert.ok(source.startsWith(imports));
 // Execute the real action with injected imports, without loading SDKs or credentials.
