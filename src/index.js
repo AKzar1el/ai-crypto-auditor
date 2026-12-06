@@ -114,19 +114,37 @@ async function callLlm(prompt, provider, apiKey, model) {
   return report;
 }
 
+function matchesGlob(value, pattern) {
+  // Match only the supported glob operators, without compiling user input as regex.
+  const chars = Array.from(value);
+  const tokens = Array.from(pattern);
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let matched = 0;
+  while (i < chars.length) {
+    if (tokens[j] === '*') {
+      star = j++;
+      matched = i;
+    } else if (tokens[j] === '?' || tokens[j] === chars[i]) {
+      i++;
+      j++;
+    } else if (star !== -1) {
+      j = star + 1;
+      i = ++matched;
+    } else {
+      return false;
+    }
+  }
+  while (tokens[j] === '*') j++;
+  return j === tokens.length;
+}
+
 function shouldExclude(filename, patternsStr) {
   if (!patternsStr) return false;
   const patterns = patternsStr.split(',').map(p => p.trim()).filter(Boolean);
-  return patterns.some(pattern => {
-    // Simple glob matching
-    const regexStr = '^' + pattern.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$';
-    try {
-      const regex = new RegExp(regexStr);
-      return regex.test(filename) || filename.includes(pattern);
-    } catch {
-      return filename.includes(pattern);
-    }
-  });
+  const basename = filename.slice(filename.lastIndexOf('/') + 1);
+  return patterns.some(pattern => matchesGlob(pattern.includes('/') ? filename : basename, pattern));
 }
 
 function decodeFileContent(data, expectedSha) {

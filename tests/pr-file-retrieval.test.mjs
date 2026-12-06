@@ -179,6 +179,35 @@ test('removed, excluded, and unsupported files are skipped before retrieval or a
   assert.ok(calls.info.includes('Skipping excluded file: contracts/Generated.sol'));
 });
 
+test('exclusion globs match whole paths or basenames without interpreting regex syntax', async () => {
+  const excluded = [
+    'contracts/Token[1].sol',
+    'nested/Token.sol',
+    'vendor/nested/Generated.sol',
+    'contracts/Vault1.sol',
+    'contracts/(Proxy)+.sol',
+  ];
+  const audited = [
+    'contracts/Token1.sol',
+    'contracts/Token[1].sol.backup.sol',
+    'contracts/NotToken.sol',
+    'contracts/Vault.sol',
+    'contracts/Vault12.sol',
+    'contracts/Proxy.sol',
+    'other/vendor/Generated.sol',
+  ];
+  const { calls } = await runAction(
+    [...excluded, ...audited].map(filename => ({ filename, status: 'modified' })),
+    ' contracts/Token[1].sol, Token.sol, vendor/*, contracts/Vault?.sol, contracts/(Proxy)+.sol '
+  );
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.fetch.length, audited.length);
+  assert.equal(calls.comments.length, audited.length);
+  for (const filename of excluded) {
+    assert.ok(calls.info.includes(`Skipping excluded file: ${filename}`));
+  }
+});
+
 test('audits files beyond the first page of a large pull request', async () => {
   const files = Array.from({ length: 100 }, (_, i) => ({
     filename: `docs/file-${i}.md`, status: 'modified',

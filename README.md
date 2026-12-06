@@ -38,6 +38,8 @@ An audit response must indicate successful completion. Truncated, filtered, or o
 
 The `api-provider` input accepts `gemini` (default), `openai`, `anthropic`, `deepseek`, `groq`, and `openrouter`. Provider names are case-insensitive. An unsupported provider fails before any PR files are retrieved or any LLM API is contacted; the action never falls back to another provider on a typo.
 
+The optional `exclude-paths` input accepts comma-separated, case-sensitive glob patterns. Patterns containing `/` match the entire repository-relative path; other patterns match the entire filename at any depth. `*` matches zero or more characters (including `/` in path patterns), and `?` matches exactly one character. Other characters, including brackets and parentheses, are literal. For example, `vendor/*,Generated.sol` excludes everything under `vendor/` and files named `Generated.sol`, but not `NotGenerated.sol` or `Generated.sol.backup.sol`.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (\`.sol\`), Rust/Anchor (\`.rs\`), and Move (\`.move\`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (\`.py\`, \`.js\`, \`.ts\`) for risk management bugs, calculation errors, or API misuse.
