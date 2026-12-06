@@ -11,7 +11,8 @@ async function callLlm(prompt, provider, apiKey, model) {
 
   if (cleanProvider === "gemini") {
     const targetModel = model || "gemini-1.5-pro";
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`;
+    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    headers["x-goog-api-key"] = apiKey;
     body = {
       contents: [{ parts: [{ text: prompt }] }]
     };
@@ -209,6 +210,10 @@ async function run() {
     
     // Support backwards compatibility for gemini-model
     const model = core.getInput('model') || core.getInput('gemini-model');
+    // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
+    if (apiProvider === 'gemini' && model && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
+      throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
+    }
 
     const octokit = github.getOctokit(githubToken);
     const context = github.context;

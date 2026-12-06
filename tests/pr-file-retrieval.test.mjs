@@ -38,6 +38,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'api-key': 'offline-api-key',
     'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
+    'model': faults.model ?? '',
+    'gemini-model': faults.legacyModel ?? '',
   };
   const core = {
     getInput: name => inputs[name] || '',
@@ -132,7 +134,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -481,8 +483,45 @@ for (const [provider, hostname] of [
       { filename: 'contracts/Token.sol', status: 'modified' },
     ], '', { provider });
     assert.equal(calls.fetch.length, 1);
-    assert.equal(new URL(calls.fetch[0].url).hostname, hostname);
+    const request = calls.fetch[0];
+    const url = new URL(request.url);
+    assert.equal(url.hostname, hostname);
+    assert.equal(url.search, '');
+    assert.doesNotMatch(request.url, /offline-api-key/);
+    const credentialHeader = hostname === 'generativelanguage.googleapis.com' ? 'x-goog-api-key'
+      : hostname === 'api.anthropic.com' ? 'x-api-key' : 'Authorization';
+    assert.equal(request.options.headers[credentialHeader], credentialHeader === 'Authorization'
+      ? 'Bearer offline-api-key' : 'offline-api-key');
     assert.equal(calls.comments.length, 1);
+  });
+}
+
+for (const [label, model, legacyModel, expected] of [
+  ['default', '', '', 'gemini-1.5-pro'],
+  ['custom', 'gemini-2.5-flash', '', 'gemini-2.5-flash'],
+  ['legacy', '', 'gemini-2.5-pro', 'gemini-2.5-pro'],
+  ['modern input precedence', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash'],
+]) {
+  test(`Gemini uses the ${label} model and header-only authentication`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+      provider: 'gemini', model, legacyModel,
+    });
+    assert.equal(calls.fetch[0].url, `https://generativelanguage.googleapis.com/v1beta/models/${expected}:generateContent`);
+    assert.equal(calls.fetch[0].options.headers['x-goog-api-key'], 'offline-api-key');
+    assert.equal(calls.comments.length, 1);
+  });
+}
+
+for (const model of ['gemini?key=other', '../files', 'gemini#fragment', 'gemini%2Fother', 'gemini:other', 'models/gemini', 'https://example.com/model']) {
+  test(`rejects invalid Gemini model ${JSON.stringify(model)} before sending source`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+      provider: 'gemini', model, invalidModel: true,
+    });
+    assert.equal(calls.snapshots.length, 0);
+    assert.equal(calls.content.length, 0);
+    assert.equal(calls.fetch.length, 0);
+    assert.equal(calls.comments.length, 0);
+    assert.deepEqual(calls.failures, ['Invalid Gemini model. Specify a model ID without a path or URL.']);
   });
 }
 

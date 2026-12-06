@@ -36,6 +36,8 @@ Filenames containing control characters, workflow-command delimiters, or Markdow
 
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
+Gemini authentication uses the `x-goog-api-key` request header, not a URL query parameter. For Gemini, specify a bare model ID (for example, `gemini-2.5-flash`), not a full URL or a `models/` path. Invalid model IDs fail before any PR files are retrieved.
+
 GitHub API failure diagnostics identify the failed operation and HTTP status when available, without logging raw SDK errors, request details, or response bodies. Snapshot or file-list failures stop the run; retrieval and report-publication failures are counted as individual audit failures.
 
 An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.
