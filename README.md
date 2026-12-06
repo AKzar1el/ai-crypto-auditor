@@ -32,6 +32,8 @@ Before auditing, the action checks the PR's head and base commits before and aft
 
 The action rechecks the revision and changed-file count before publishing each report and again before completing the run. Revision drift stops the audit. Every report identifies the exact audited head and base commits so that previously posted reports remain attributable even if the PR changes during publication.
 
+Filenames containing control characters, workflow-command delimiters, or Markdown code-span delimiters are escaped in logs, audit prompts, and report headings. File retrieval and exclusion matching still use the original repository path.
+
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
 An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.

@@ -179,6 +179,24 @@ test('removed, excluded, and unsupported files are skipped before retrieval or a
   assert.ok(calls.info.includes('Skipping excluded file: contracts/Generated.sol'));
 });
 
+test('renders untrusted filenames safely without changing the retrieved path', async () => {
+  const filename = 'contracts/Token\n::notice::unexpected\r\x1b`##[warning].sol';
+  const excluded = 'vendor/Token\n::notice::unexpected.sol';
+  const { calls } = await runAction([
+    { filename, status: 'modified' },
+    { filename: excluded, status: 'added' },
+  ], 'vendor/*');
+  assert.deepEqual(calls.content.map(({ path }) => path), [filename]);
+  assert.equal(calls.comments.length, 1);
+  const displayName = 'contracts/Token\\u000a\\u003a\\u003anotice\\u003a\\u003aunexpected\\u000d\\u001b\\u0060\\u0023\\u0023\\u005bwarning].sol';
+  assert.ok(calls.info.includes(`Auditing ${displayName} using openai...`));
+  assert.ok(calls.info.includes(`Audit report posted for ${displayName}`));
+  assert.ok(calls.info.includes('Skipping excluded file: vendor/Token\\u000a\\u003a\\u003anotice\\u003a\\u003aunexpected.sol'));
+  assert.ok(calls.comments[0].body.includes(`Report for \`${displayName}\``));
+  assert.ok(JSON.parse(calls.fetch[0].options.body).messages[0].content.includes(`File to audit: ${displayName}`));
+  assert.doesNotMatch(calls.info.join(' '), /[\r\n\x1b]|::notice|##\[/);
+});
+
 test('exclusion globs match whole paths or basenames without interpreting regex syntax', async () => {
   const excluded = [
     'contracts/Token[1].sol',

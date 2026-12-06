@@ -147,6 +147,12 @@ function shouldExclude(filename, patternsStr) {
   return patterns.some(pattern => matchesGlob(pattern.includes('/') ? filename : basename, pattern));
 }
 
+function formatFilename(filename) {
+  // PR filenames are untrusted; keep workflow commands and Markdown delimiters literal.
+  return filename.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069`\\]|::|##\[/g,
+    value => Array.from(value, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+}
+
 function decodeFileContent(data, expectedSha) {
   if (data?.type !== 'file' || data.encoding !== 'base64' ||
       typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
@@ -246,12 +252,13 @@ async function run() {
         continue;
       }
 
+      const displayFilename = formatFilename(file.filename);
       if (shouldExclude(file.filename, excludePaths)) {
-        core.info(`Skipping excluded file: ${file.filename}`);
+        core.info(`Skipping excluded file: ${displayFilename}`);
         continue;
       }
 
-      core.info(`Auditing ${file.filename} using ${apiProvider}...`);
+      core.info(`Auditing ${displayFilename} using ${apiProvider}...`);
 
       let auditReport;
       try {
@@ -274,7 +281,7 @@ Format your response in professional Markdown. Use clear headings for vulnerabil
 - **Line/Location**: Code snippet or line.
 - **Recommendation**: How to fix it.
 
-File to audit: ${file.filename}
+File to audit: ${displayFilename}
 
 Code:
 \`\`\`
@@ -285,7 +292,7 @@ ${content}
         auditReport = await callLlm(prompt, apiProvider, apiKey, model);
       } catch (err) {
         failedAudits++;
-        core.error(`Failed to audit ${file.filename}: ${err.message}`);
+        core.error(`Failed to audit ${displayFilename}: ${err.message}`);
         continue;
       }
 
@@ -293,7 +300,7 @@ ${content}
       await assertCurrentSnapshot();
       try {
 
-        const commentBody = `### 🛡️ AI Crypto Auditor Report for \`${file.filename}\`
+        const commentBody = `### 🛡️ AI Crypto Auditor Report for \`${displayFilename}\`
         
 Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.
 
@@ -310,10 +317,10 @@ ${auditReport}
           body: commentBody
         });
 
-        core.info(`Audit report posted for ${file.filename}`);
+        core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
         failedAudits++;
-        core.error(`Failed to audit ${file.filename}: ${err.message}`);
+        core.error(`Failed to audit ${displayFilename}: ${err.message}`);
       }
     }
 
