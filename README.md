@@ -40,6 +40,8 @@ Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider fa
 
 Gemini authentication uses the `x-goog-api-key` request header, not a URL query parameter. For Gemini, specify a bare model ID (for example, `gemini-2.5-flash`), not a full URL or a `models/` path. Invalid model IDs fail before any PR files are retrieved.
 
+For all providers, the effective `model` (or legacy `gemini-model`) input must not contain the exact configured API key or GitHub token. The action rejects such configuration before contacting GitHub or the provider, without exposing the credential in diagnostics.
+
 GitHub API failure diagnostics identify the failed operation and HTTP status when available, without logging raw SDK errors, request details, or response bodies. Snapshot or file-list failures stop the run; retrieval and report-publication failures are counted as individual audit failures.
 
 An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.

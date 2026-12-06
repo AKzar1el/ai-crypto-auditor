@@ -636,6 +636,32 @@ for (const model of ['gemini?key=other', '../files', 'gemini#fragment', 'gemini%
   });
 }
 
+for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
+  for (const [credentialType, credential] of [['API key', 'offline-api-key'], ['GitHub token', 'offline-github-token']]) {
+    test(`rejects a configured ${credentialType} in the ${provider} model input`, async () => {
+      const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+        provider, model: `model-${credential}`, invalidModel: true,
+      });
+      assert.equal(calls.snapshots.length, 0);
+      assert.equal(calls.list.length, 0);
+      assert.equal(calls.content.length, 0);
+      assert.equal(calls.fetch.length, 0);
+      assert.equal(calls.comments.length, 0);
+      assert.deepEqual(calls.failures, ['Model input contained a configured credential.']);
+      assert.ok([...calls.info, ...calls.errors, ...calls.failures].every(message => !message.includes(credential)));
+    });
+  }
+}
+
+test('rejects credentials in the effective legacy model input', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'gemini', legacyModel: 'offline-github-token', invalidModel: true,
+  });
+  assert.equal(calls.snapshots.length, 0);
+  assert.equal(calls.fetch.length, 0);
+  assert.deepEqual(calls.failures, ['Model input contained a configured credential.']);
+});
+
 for (const [name, faults] of [
   ['retrieval failure', { contentPath: 'contracts/First.sol' }],
   ['provider failure', { providerFailure: true }],

@@ -227,6 +227,10 @@ async function run() {
     
     // Support backwards compatibility for gemini-model
     const model = core.getInput('model') || core.getInput('gemini-model');
+    // Model IDs are transmitted in provider URLs or request bodies, never as secrets.
+    if (model && containsConfiguredCredential(model)) {
+      throw new Error('Model input contained a configured credential.');
+    }
     // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
     if (apiProvider === 'gemini' && model && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
