@@ -306,6 +306,10 @@ async function run() {
 
         const auditData = JSON.stringify({ filename: displayFilename, source: content });
         auditReport = await callLlm(auditData, apiProvider, apiKey, model);
+        // A successful provider response is still untrusted and may reflect credentials.
+        if ([apiKey, githubToken].some(secret => secret && auditReport.includes(secret))) {
+          throw new Error('Audit response contained a configured credential; report was not published.');
+        }
       } catch (err) {
         failedAudits++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);

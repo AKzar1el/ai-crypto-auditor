@@ -509,6 +509,31 @@ for (const [provider, responseOverride] of [
   });
 }
 
+for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
+  for (const credential of ['offline-api-key', 'offline-github-token']) {
+    test(`rejects a reflected configured credential in a ${provider} audit response`, async () => {
+      const report = `## LOW\nUnexpected credential: ${credential}`;
+      const responseOverride = provider === 'gemini'
+        ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: report }] } }] }
+        : provider === 'anthropic'
+          ? { stop_reason: 'end_turn', content: [{ type: 'text', text: report }] }
+          : { choices: [{ finish_reason: 'stop', message: { content: report } }] };
+      const { calls } = await runAction([
+        { filename: 'contracts/First.sol', status: 'modified' },
+        { filename: 'contracts/Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride });
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, 1);
+      assert.match(calls.comments[0].body, /contracts\/Second\.sol/);
+      assert.equal(calls.errors.length, 1);
+      assert.match(calls.errors[0], /contained a configured credential/);
+      assert.equal(calls.failures.length, 1);
+      const published = [...calls.comments.map(comment => comment.body), ...calls.errors, ...calls.failures, ...calls.info];
+      assert.ok(published.every(message => !message.includes(credential)));
+    });
+  }
+}
+
 for (const [provider, hostname] of [
   [' GEMINI ', 'generativelanguage.googleapis.com'],
   ['openai', 'api.openai.com'],
