@@ -30,6 +30,8 @@ The action also verifies the Git blob SHA of the decoded bytes against the PR ch
 
 Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, or duplicate entries fail the run without sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
 
+The action rechecks the revision and changed-file count before publishing each report and again before completing the run. Revision drift stops the audit. Every report identifies the exact audited head and base commits so that previously posted reports remain attributable even if the PR changes during publication.
+
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
 An audit response must indicate successful completion. Truncated, filtered, or otherwise incomplete provider responses fail the individual audit without posting a misleading partial report. For Gemini and Anthropic, all final text blocks are included in the report; internal reasoning blocks are omitted.

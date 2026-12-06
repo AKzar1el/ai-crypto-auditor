@@ -213,6 +213,12 @@ async function run() {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
     }
 
+    const assertCurrentSnapshot = async () => {
+      if (await checkSnapshot() !== expectedFileCount) {
+        throw new Error('GitHub changed-file count changed during the audit; rerun the audit for the current revision.');
+      }
+    };
+
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
     let failedAudits = 0;
     
@@ -229,6 +235,7 @@ async function run() {
 
       core.info(`Auditing ${file.filename} using ${apiProvider}...`);
 
+      let auditReport;
       try {
         // Fetch file content
         const { data: fileContentData } = await octokit.rest.repos.getContent({
@@ -257,10 +264,21 @@ ${content}
 \`\`\`
 `;
 
-        const auditReport = await callLlm(prompt, apiProvider, apiKey, model);
+        auditReport = await callLlm(prompt, apiProvider, apiKey, model);
+      } catch (err) {
+        failedAudits++;
+        core.error(`Failed to audit ${file.filename}: ${err.message}`);
+        continue;
+      }
+
+      // Revision drift invalidates the whole run, not just this individual report.
+      await assertCurrentSnapshot();
+      try {
 
         const commentBody = `### 🛡️ AI Crypto Auditor Report for \`${file.filename}\`
         
+Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.
+
 ${auditReport}
 
 *Audited automatically by [AI Crypto Auditor](https://github.com/${owner}/${repo}) using ${apiProvider} AI.*
@@ -281,6 +299,8 @@ ${auditReport}
       }
     }
 
+    // Detect drift during the last comment request (or an entirely failed audit).
+    await assertCurrentSnapshot();
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
     }

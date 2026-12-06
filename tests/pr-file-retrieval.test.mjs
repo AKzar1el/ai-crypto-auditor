@@ -131,7 +131,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     assert.equal(request.repo, repo);
     assert.equal(request.pull_number, prNumber);
   }
-  return { calls: recorded, owner, repo, prNumber, headSha, code, report };
+  return { calls: recorded, owner, repo, prNumber, headSha, baseSha, code, report };
 }
 
 for (const file of [
@@ -146,7 +146,7 @@ for (const file of [
   },
 ]) {
   test(`retrieves and reports ${file.status} ${file.filename} (path: ${file.path})`, async () => {
-    const { calls, owner, repo, prNumber, headSha, code, report } = await runAction([file]);
+    const { calls, owner, repo, prNumber, headSha, baseSha, code, report } = await runAction([file]);
     assert.deepEqual(calls.content, [{ owner, repo, path: file.filename, ref: headSha }]);
     assert.equal(calls.fetch.length, 1);
     assert.equal(calls.fetch[0].options.method, 'POST');
@@ -160,6 +160,7 @@ for (const file of [
     assert.equal(calls.comments[0].repo, repo);
     assert.equal(calls.comments[0].issue_number, prNumber);
     assert.ok(calls.comments[0].body.includes(`Report for \`${file.filename}\``));
+    assert.ok(calls.comments[0].body.includes(`Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.`));
     assert.ok(calls.comments[0].body.includes(report));
   });
 }
@@ -185,7 +186,7 @@ test('audits files beyond the first page of a large pull request', async () => {
   files[0] = { filename: 'contracts/First.sol', status: 'modified' };
   files.push({ filename: 'contracts/Last.sol', status: 'added' });
   const { calls } = await runAction(files);
-  assert.equal(calls.snapshots.length, 2);
+  assert.equal(calls.snapshots.length, 5);
   assert.deepEqual(calls.list.map(({ page, per_page }) => ({ page, per_page })), [
     { page: 1, per_page: 100 }, { page: 2, per_page: 100 },
   ]);
@@ -225,6 +226,35 @@ test('rejects duplicate entries in the changed-file list', async () => {
   assert.deepEqual(calls.comments, []);
   assert.equal(calls.failures.length, 1);
   assert.match(calls.failures[0], /incomplete.*file list/i);
+});
+
+for (const [name, snapshot, diagnostic] of [
+  ['head changed', { head: { sha: 'different-head' } }, /revision changed/],
+  ['base changed', { base: { sha: 'different-base' } }, /revision changed/],
+  ['file count changed', { changed_files: 3 }, /changed-file count changed/],
+]) {
+  test(`stops publishing and auditing when ${name} during the first provider call`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { snapshots: [{}, {}, snapshot], snapshotFailure: true });
+    assert.equal(calls.snapshots.length, 3);
+    assert.equal(calls.content.length, 1);
+    assert.equal(calls.fetch.length, 1);
+    assert.deepEqual(calls.comments, []);
+    assert.equal(calls.failures.length, 1);
+    assert.match(calls.failures[0], diagnostic);
+  });
+}
+
+test('fails if the revision changes during the last comment request', async () => {
+  const { calls } = await runAction([
+    { filename: 'contracts/Token.sol', status: 'modified' },
+  ], '', { snapshots: [{}, {}, {}, { head: { sha: 'different-head' } }], snapshotFailure: true });
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Audited head commit: `0123456789abcdef0123456789abcdef01234567`/);
+  assert.equal(calls.failures.length, 1);
+  assert.match(calls.failures[0], /revision changed/);
 });
 
 for (const [name, data] of [
