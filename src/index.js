@@ -305,7 +305,7 @@ async function run() {
 
       core.info(`Auditing ${displayFilename} using ${apiProvider}...`);
 
-      let auditReport;
+      let auditData;
       try {
         // Fetch file content
         const { data: fileContentData } = await githubRequest('file retrieval', () => octokit.rest.repos.getContent({
@@ -320,7 +320,18 @@ async function run() {
           throw new Error('Source contained a configured credential; file was not sent to the provider.');
         }
 
-        const auditData = JSON.stringify({ filename: displayFilename, source: content });
+        auditData = JSON.stringify({ filename: displayFilename, source: content });
+      } catch (err) {
+        failedAudits++;
+        core.error(`Failed to audit ${displayFilename}: ${err.message}`);
+        continue;
+      }
+
+      // Recheck after retrieval, before disclosing source to an external provider.
+      // Snapshot failures invalidate the entire run, not just this file.
+      await assertCurrentSnapshot();
+      let auditReport;
+      try {
         auditReport = await callLlm(auditData, apiProvider, apiKey, model);
         // A successful provider response is still untrusted and may reflect credentials.
         if (containsConfiguredCredential(auditReport)) {
