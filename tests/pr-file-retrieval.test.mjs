@@ -36,10 +36,12 @@ async function runAction(files, excludePaths = '') {
     },
     getOctokit(token) {
       assert.equal(token, inputs['github-token']);
-      return { rest: {
+      const octokit = { rest: {
         pulls: { async listFiles(args) {
           calls.list.push(args);
-          return { data: files };
+          const page = args.page || 1;
+          const pageSize = args.per_page || 30;
+          return { data: files.slice((page - 1) * pageSize, page * pageSize) };
         } },
         repos: { async getContent(args) {
           calls.content.push(args);
@@ -53,6 +55,17 @@ async function runAction(files, excludePaths = '') {
           return { data: {} };
         } },
       } };
+      octokit.paginate = async (method, args) => {
+        assert.equal(method, octokit.rest.pulls.listFiles);
+        const allFiles = [];
+        const pageSize = args.per_page || 30;
+        for (let page = 1; page <= Math.ceil(files.length / pageSize) || page === 1; page++) {
+          const { data } = await method({ ...args, page });
+          allFiles.push(...data);
+        }
+        return allFiles;
+      };
+      return octokit;
     },
   };
   const fetch = async (url, options) => {
@@ -65,7 +78,12 @@ async function runAction(files, excludePaths = '') {
   const recorded = JSON.parse(JSON.stringify(calls));
   assert.deepEqual(recorded.failures, []);
   assert.deepEqual(recorded.errors, []);
-  assert.deepEqual(recorded.list, [{ owner, repo, pull_number: prNumber }]);
+  assert.ok(recorded.list.length > 0);
+  for (const request of recorded.list) {
+    assert.equal(request.owner, owner);
+    assert.equal(request.repo, repo);
+    assert.equal(request.pull_number, prNumber);
+  }
   return { calls: recorded, owner, repo, prNumber, headSha, code, report };
 }
 
@@ -109,4 +127,21 @@ test('removed, excluded, and unsupported files are skipped before retrieval or a
   assert.deepEqual(calls.comments, []);
   assert.ok(calls.info.includes('Skipping excluded file: vendor/Excluded.sol'));
   assert.ok(calls.info.includes('Skipping excluded file: contracts/Generated.sol'));
+});
+
+test('audits files beyond the first page of a large pull request', async () => {
+  const files = Array.from({ length: 100 }, (_, i) => ({
+    filename: `docs/file-${i}.md`, status: 'modified',
+  }));
+  files[0] = { filename: 'contracts/First.sol', status: 'modified' };
+  files.push({ filename: 'contracts/Last.sol', status: 'added' });
+  const { calls } = await runAction(files);
+  assert.deepEqual(calls.list.map(({ page, per_page }) => ({ page, per_page })), [
+    { page: 1, per_page: 100 }, { page: 2, per_page: 100 },
+  ]);
+  assert.deepEqual(calls.content.map(({ path }) => path), [
+    'contracts/First.sol', 'contracts/Last.sol',
+  ]);
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 2);
 });

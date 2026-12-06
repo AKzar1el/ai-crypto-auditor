@@ -116,10 +116,11 @@ async function run() {
     const repo = context.repo.repo;
 
     core.info(`Fetching files changed in PR #${prNumber}...`);
-    const { data: files } = await octokit.rest.pulls.listFiles({
+    const files = await octokit.paginate(octokit.rest.pulls.listFiles, {
       owner,
       repo,
-      pull_number: prNumber
+      pull_number: prNumber,
+      per_page: 100
     });
 
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
