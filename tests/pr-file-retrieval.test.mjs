@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const imports = "import core from '@actions/core';\nimport github from '@actions/github';\n";
+const imports = "import core from '@actions/core';\nimport github from '@actions/github';\nimport { createHash } from 'node:crypto';\n";
 assert.ok(source.startsWith(imports));
 // Execute the real action with injected imports, without loading SDKs or credentials.
 const action = new vm.Script(source.slice(imports.length), { filename: 'src/index.js' });
+
+function gitBlobSha(content) {
+  const bytes = Buffer.from(content);
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
 
 async function runAction(files, excludePaths = '', faults = {}) {
   const owner = 'test-owner';
@@ -16,6 +22,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const headSha = '0123456789abcdef0123456789abcdef01234567';
   const baseSha = 'abcdef0123456789abcdef0123456789abcdef01';
   const code = 'contract ChangedContract {}';
+  files = files.map(file => ({ sha: gitBlobSha(code), ...file }));
   const report = '## LOW\nMock audit report';
   const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [] };
   const inputs = {
@@ -110,7 +117,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal });
+  await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure) return { calls: recorded };
@@ -226,6 +233,7 @@ for (const [name, data] of [
   ['invalid base64', { type: 'file', encoding: 'base64', size: 1, content: 'YQ==!' }],
   ['truncated content', { type: 'file', encoding: 'base64', size: 2, content: 'YQ==' }],
   ['invalid UTF-8', { type: 'file', encoding: 'base64', size: 1, content: '/w==' }],
+  ['different valid blob', { type: 'file', encoding: 'base64', size: 1, content: 'YQ==' }],
 ]) {
   test(`rejects ${name} without sending it to the provider and audits remaining files`, async () => {
     const { calls } = await runAction([
@@ -241,12 +249,28 @@ for (const [name, data] of [
   });
 }
 
+for (const sha of [undefined, 'not-a-blob-sha', '0000000000000000000000000000000000000000']) {
+  test(`rejects missing, invalid or mismatched changed-file SHA: ${sha}`, async () => {
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified', sha },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { contentOverridePath: 'contracts/First.sol', contentOverrideData: {
+      type: 'file', encoding: 'base64', size: Buffer.byteLength('contract ChangedContract {}'),
+      content: Buffer.from('contract ChangedContract {}').toString('base64'),
+    } });
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.errors[0], /blob SHA/);
+    assert.match(calls.failures[0], /1 file audit/);
+  });
+}
+
 for (const code of ['', 'contract Token {} // \u03bb']) {
   test(`accepts valid ${code ? 'line-wrapped Unicode' : 'empty'} file content`, async () => {
     const bytes = Buffer.from(code, 'utf8');
     const encoded = bytes.toString('base64').replace(/(.{4})/g, '$1\r\n');
     const { calls } = await runAction([
-      { filename: 'contracts/Token.sol', status: 'modified' },
+      { filename: 'contracts/Token.sol', status: 'modified', sha: gitBlobSha(code) },
     ], '', { contentOverridePath: 'contracts/Token.sol', contentOverrideData: {
       type: 'file', encoding: 'base64', size: bytes.length, content: encoded,
     } });

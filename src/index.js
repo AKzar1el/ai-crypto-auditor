@@ -1,5 +1,6 @@
 import core from '@actions/core';
 import github from '@actions/github';
+import { createHash } from 'node:crypto';
 
 async function callLlm(prompt, provider, apiKey, model) {
   let url = "";
@@ -128,7 +129,7 @@ function shouldExclude(filename, patternsStr) {
   });
 }
 
-function decodeFileContent(data) {
+function decodeFileContent(data, expectedSha) {
   if (data?.type !== 'file' || data.encoding !== 'base64' ||
       typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
     throw new Error('GitHub file content is unavailable or not a base64-encoded file.');
@@ -144,6 +145,11 @@ function decodeFileContent(data) {
   const content = bytes.toString('utf8');
   if (!Buffer.from(content, 'utf8').equals(bytes)) {
     throw new Error('GitHub file content is not valid UTF-8.');
+  }
+  // Verify Git blob identity independently of the Contents API metadata.
+  const blobSha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  if (typeof expectedSha !== 'string' || !/^[0-9a-f]{40}$/.test(expectedSha) || blobSha !== expectedSha) {
+    throw new Error('GitHub file content does not match the changed-file blob SHA.');
   }
   return content;
 }
@@ -232,7 +238,7 @@ async function run() {
           ref: headSha
         });
 
-        const content = decodeFileContent(fileContentData);
+        const content = decodeFileContent(fileContentData, file.sha);
 
         const prompt = `You are an expert Web3 smart contract security auditor.
 Analyze the following code for security vulnerabilities (e.g., reentrancy, flash loan attacks, overflow/underflow, access control flaws), logic issues, performance bottlenecks, or gas optimization opportunities.

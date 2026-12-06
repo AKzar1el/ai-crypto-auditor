@@ -26,6 +26,8 @@ If an audit fails for an individual file (including retrieval errors, provider e
 
 Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.
 
+The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Mismatched content is rejected before contacting the LLM.
+
 Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, or duplicate entries fail the run without sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
 
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
