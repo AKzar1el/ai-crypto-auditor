@@ -190,6 +190,32 @@ test('removed, excluded, and unsupported files are skipped before retrieval or a
   assert.deepEqual(calls.comments, []);
   assert.ok(calls.info.includes('Skipping excluded file: vendor/Excluded.sol'));
   assert.ok(calls.info.includes('Skipping excluded file: contracts/Generated.sol'));
+  assert.ok(calls.info.includes('Audit coverage: 0 reported, 0 failed, 4 skipped, 4 changed files.'));
+});
+
+test('audits mixed-case supported extensions while preserving case-sensitive exclusions', async () => {
+  const audited = ['contracts/Vault.SOL', 'scripts/Bot.Ts', 'scripts/Bot.PY', 'contracts/Excluded.SOL'];
+  const { calls } = await runAction([
+    ...audited.map(filename => ({ filename, status: 'modified' })),
+    { filename: 'contracts/Excluded.sol', status: 'modified' },
+    { filename: 'docs/README.MD', status: 'added' },
+    { filename: 'contracts/Removed.SOL', status: 'removed' },
+  ], 'contracts/Excluded.sol');
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.fetch.length, audited.length);
+  assert.equal(calls.comments.length, audited.length);
+  assert.ok(calls.info.includes('Audit coverage: 4 reported, 0 failed, 3 skipped, 7 changed files.'));
+});
+
+test('reports partial audit coverage without reporting failed files as successful', async () => {
+  const { calls } = await runAction([
+    { filename: 'contracts/Failed.sol', status: 'modified' },
+    { filename: 'contracts/Success.sol', status: 'modified' },
+    { filename: 'README.md', status: 'modified' },
+  ], '', { providerFailure: true });
+  assert.equal(calls.comments.length, 1);
+  assert.equal(calls.failures.length, 1);
+  assert.ok(calls.info.includes('Audit coverage: 1 reported, 1 failed, 1 skipped, 3 changed files.'));
 });
 
 test('renders untrusted filenames safely without changing the retrieved path', async () => {

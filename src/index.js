@@ -283,9 +283,10 @@ async function run() {
 
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
     let failedAudits = 0;
+    let reportedAudits = 0;
     
     for (const file of files) {
-      const ext = file.filename.substring(file.filename.lastIndexOf('.'));
+      const ext = file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase();
       if (!auditableExtensions.includes(ext) || file.status === 'removed') {
         continue;
       }
@@ -364,6 +365,7 @@ ${auditReport}
           body: commentBody
         }));
 
+        reportedAudits++;
         core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
         failedAudits++;
@@ -373,6 +375,8 @@ ${auditReport}
 
     // Detect drift during the last comment request (or an entirely failed audit).
     await assertCurrentSnapshot();
+    const skippedAudits = files.length - reportedAudits - failedAudits;
+    core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${files.length} changed files.`);
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
     }
