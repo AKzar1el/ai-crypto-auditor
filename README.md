@@ -34,7 +34,7 @@ Source files must be returned by GitHub as complete, base64-encoded UTF-8 conten
 
 The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Missing or malformed blob SHAs fail the individual audit before source retrieval; mismatched content is rejected before contacting the LLM. Remaining eligible files are still audited.
 
-Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
+Before auditing, the action checks the PR number and its head and base commits before and after listing changed files. Every subsequent snapshot check also requires the same PR number. Missing or mismatched PR numbers, stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider when detected during listing. Rerun the audit for the current PR revision if the branch changed.
 
 GitHub's [pull request files endpoint](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) returns at most 3,000 changed files. Pull requests exceeding that limit fail before pagination or source retrieval; split them into smaller pull requests for a complete audit. A PR with exactly 3,000 files is supported if the listing is complete.
 

@@ -161,7 +161,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
           failGitHub('snapshot', calls.snapshots.length);
           assert.deepEqual(JSON.parse(JSON.stringify(args)), { owner, repo, pull_number: prNumber });
           return { data: {
-            head: { sha: headSha }, base: { sha: baseSha }, changed_files: files.length,
+            number: prNumber, head: { sha: headSha }, base: { sha: baseSha }, changed_files: files.length,
             ...faults.snapshots?.[calls.snapshots.length - 1],
           } };
         }, async listFiles(args) {
@@ -426,6 +426,10 @@ test('accepts a complete changed-file list at GitHub\'s 3,000-file limit', async
 });
 
 for (const [name, snapshots, expectedLists, diagnostic] of [
+  ['wrong PR number before pagination', [{ number: 43 }], 0, /pull request number/i],
+  ['missing PR number before pagination', [{ number: undefined }], 0, /pull request number/i],
+  ['malformed PR number before pagination', [{ number: '42' }], 0, /pull request number/i],
+  ['wrong PR number during pagination', [{}, { number: 43 }], 1, /pull request number/i],
   ['stale head before pagination', [{ head: { sha: 'different-head' } }], 0, /revision changed/],
   ['changed head during pagination', [{}, { head: { sha: 'different-head' } }], 1, /revision changed/],
   ['changed base during pagination', [{}, { base: { sha: 'different-base' } }], 1, /revision changed/],
@@ -487,6 +491,7 @@ test('rejects a non-array changed-file list without auditing any file', async ()
 });
 
 for (const [name, snapshot, diagnostic] of [
+  ['PR number changed', { number: 43 }, /pull request number/i],
   ['head changed', { head: { sha: 'different-head' } }, /revision changed/],
   ['base changed', { base: { sha: 'different-base' } }, /revision changed/],
   ['file count changed', { changed_files: 3 }, /changed-file count changed/],

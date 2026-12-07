@@ -308,6 +308,9 @@ async function run() {
 
     const checkSnapshot = async () => {
       const { data } = await githubRequest('PR snapshot request', () => octokit.rest.pulls.get(pullRequest));
+      if (data?.number !== prNumber) {
+        throw new Error('GitHub returned an unexpected or missing pull request number.');
+      }
       if (!headSha || !baseSha || data?.head?.sha !== headSha || data?.base?.sha !== baseSha) {
         throw new Error('Pull request revision changed or is unavailable; rerun the audit for the current revision.');
       }
