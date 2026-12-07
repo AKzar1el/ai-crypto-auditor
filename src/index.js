@@ -137,7 +137,8 @@ async function callLlm(auditData, provider, apiKey, model) {
     report = parts.filter(part => part.thought !== true).map(part => part.text).join('\n');
   } else if (cleanProvider === "anthropic") {
     // No custom stop sequence is requested, so a sequence stop cannot prove completion.
-    if (data?.stop_reason !== 'end_turn' || data.stop_sequence != null || unexpectedRole(data, 'assistant')) {
+    if (data?.stop_reason !== 'end_turn' || data.stop_sequence != null || unexpectedRole(data, 'assistant') ||
+        (data.type !== undefined && data.type !== 'message')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     if (!Array.isArray(data.content) || data.content.some(block =>
@@ -150,7 +151,9 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     report = data.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
   } else {
-    if (!Array.isArray(data?.choices) || data.choices.length !== 1) {
+    // A streaming chunk or other explicit envelope type is not a completed response.
+    if (!Array.isArray(data?.choices) || data.choices.length !== 1 ||
+        (data.object !== undefined && data.object !== 'chat.completion')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const choice = data?.choices?.[0];

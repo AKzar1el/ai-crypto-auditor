@@ -789,6 +789,31 @@ for (const provider of ['gemini', 'openai', 'deepseek', 'groq', 'openrouter']) {
   }
 }
 
+for (const provider of ['anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
+  const field = provider === 'anthropic' ? 'type' : 'object';
+  const expected = provider === 'anthropic' ? 'message' : 'chat.completion';
+  for (const discriminator of [undefined, expected, 'error', 'chat.completion.chunk', null, 123]) {
+    test(`${provider} validates the response envelope discriminator (${JSON.stringify(discriminator)})`, async () => {
+      const report = 'Envelope-bound audit report';
+      const responseOverride = provider === 'anthropic'
+        ? { [field]: discriminator, stop_reason: 'end_turn', content: [{ type: 'text', text: report }] }
+        : { [field]: discriminator, choices: [{ finish_reason: 'stop', message: { content: report } }] };
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride });
+      const valid = discriminator === undefined || discriminator === expected;
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, valid ? 2 : 1);
+      assert.equal(calls.errors.length, valid ? 0 : 1);
+      assert.equal(calls.failures.length, valid ? 0 : 1);
+      assert.equal(calls.comments.some(comment => comment.body.includes(report)), valid);
+      if (!valid) assert.match(calls.errors[0], /did not complete the audit response/);
+      assert.equal(JSON.parse(calls.outputs[0].value).failedFiles, valid ? 0 : 1);
+    });
+  }
+}
+
 for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
   const expectedRole = provider === 'gemini' ? 'model' : 'assistant';
   for (const role of [expectedRole, 'user', 'tool', null, 123]) {
