@@ -54,6 +54,8 @@ Provider responses with a non-null top-level error, or a non-null error on an Op
 
 When present, the Anthropic response `type` must be `message` and the OpenAI-compatible response `object` must be `chat.completion`. Error envelopes, streaming chunks, and malformed explicit discriminators are rejected even if they contain report text. Responses omitting these fields remain supported.
 
+OpenAI-compatible responses containing a non-null streaming `delta` or message `audio` payload are rejected even if they also contain completed report text. Missing or null fields remain compatible with text-only responses.
+
 Gemini and OpenAI-compatible responses may omit the result index for compatibility, but an explicitly supplied index must be the number `0`. A different or malformed index contradicts the single-result request and fails the individual audit.
 
 Anthropic audits require an `end_turn` stop reason and no reported custom stop sequence. The action does not request custom stop sequences, so sequence-stopped or contradictory responses are rejected rather than published as complete audits.

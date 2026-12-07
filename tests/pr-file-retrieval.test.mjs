@@ -710,6 +710,10 @@ for (const [provider, responseOverride] of [
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', refusal: 'Refused' } }] }],
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', tool_calls: [{ id: 'call_1' }] } }] }],
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', function_call: { name: 'unexpected' } } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', audio: { id: 'unexpected-audio' } } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', audio: false } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report' }, delta: { content: 'Streaming fragment' } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report' }, delta: {} }] }],
   ]),
   ['openai', { choices: [{ message: { content: 'Partial report' } }] }],
   ['gemini', { candidates: [{ content: { parts: [{ text: 'Partial report' }] } }] }],
@@ -755,10 +759,10 @@ for (const [provider, responseOverride] of [
   });
 }
 
-test('accepts a completed text response with empty optional refusal and tool metadata', async () => {
+test('accepts a completed text response with empty optional refusal, tool, audio and streaming metadata', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
-    responseOverride: { error: null, choices: [{ error: null, finish_reason: 'stop', message: {
-      content: 'Complete audit report', refusal: null, tool_calls: [], function_call: null,
+    responseOverride: { error: null, choices: [{ error: null, finish_reason: 'stop', delta: null, message: {
+      content: 'Complete audit report', refusal: null, tool_calls: [], function_call: null, audio: null,
     } }] },
   });
   assert.deepEqual(calls.failures, []);

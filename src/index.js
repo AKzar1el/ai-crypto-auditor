@@ -158,8 +158,9 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     const choice = data?.choices?.[0];
     const message = choice?.message;
-    // A stop reason alone is insufficient if the provider also refused or requested a tool.
+    // Reject contradictory streaming or non-text output even when a stop reason is present.
     if (choice?.finish_reason !== 'stop' || unexpectedIndex(choice) || choice.error != null || unexpectedRole(message, 'assistant') ||
+        choice.delta != null || message?.audio != null ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
         message?.function_call != null) {
