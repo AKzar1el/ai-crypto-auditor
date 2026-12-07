@@ -301,7 +301,7 @@ async function run() {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
     }
 
-    const octokit = github.getOctokit(githubToken);
+    const octokit = await githubRequest('client initialization', () => github.getOctokit(githubToken));
     const owner = context.repo.owner;
     const repo = context.repo.repo;
     const pullRequest = { owner, repo, pull_number: prNumber };

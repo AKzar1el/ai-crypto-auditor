@@ -93,6 +93,27 @@ test('missing GitHub token fails before reading provider credentials or initiali
   assert.deepEqual(failures, ['Missing GitHub token input.']);
 });
 
+test('sanitizes GitHub client initialization failures before any API access', async () => {
+  const failures = [];
+  const githubToken = 'offline-github-token';
+  const apiKey = 'offline-api-key';
+  const core = {
+    getInput: name => ({ 'github-token': githubToken, 'api-key': apiKey })[name] || '',
+    setOutput() { assert.fail('Client initialization failure must not publish audit coverage'); },
+    info() { assert.fail('Client initialization failure must not start an audit'); },
+    setFailed: message => failures.push(message),
+  };
+  const github = {
+    context: { payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
+    getOctokit(token) {
+      assert.equal(token, githubToken);
+      throw new Error(`Sensitive SDK details: ${githubToken} and ${apiKey}`);
+    },
+  };
+  await action.runInNewContext({ core, github, fetch() { assert.fail('Client initialization failure must not call a provider'); } });
+  assert.deepEqual(failures, ['GitHub client initialization failed.']);
+});
+
 async function runAction(files, excludePaths = '', faults = {}) {
   const owner = 'test-owner';
   const repo = 'test-repo';
