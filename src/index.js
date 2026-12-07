@@ -415,6 +415,15 @@ ${auditReport}
     await assertCurrentSnapshot();
     const skippedAudits = files.length - reportedAudits - failedAudits;
     core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${files.length} changed files.`);
+    // Publish one atomic, revision-bound result only after the final snapshot check.
+    core.setOutput('audit-coverage', JSON.stringify({
+      headSha,
+      baseSha,
+      changedFiles: files.length,
+      reportedFiles: reportedAudits,
+      failedFiles: failedAudits,
+      skippedFiles: skippedAudits
+    }));
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
     }

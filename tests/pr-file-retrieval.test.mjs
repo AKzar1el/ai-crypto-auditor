@@ -15,6 +15,7 @@ test('non-PR events skip without reading credentials or initializing a GitHub cl
   const failures = [];
   const core = {
     getInput() { assert.fail('Non-PR event must not read action inputs'); },
+    setOutput() { assert.fail('Non-PR event must not publish audit coverage'); },
     info: message => info.push(message),
     setFailed: message => failures.push(message),
   };
@@ -37,6 +38,7 @@ for (const pullRequest of [
     const failures = [];
     const core = {
       getInput() { assert.fail('Invalid event must not read action inputs'); },
+      setOutput() { assert.fail('Invalid event must not publish audit coverage'); },
       setFailed: message => failures.push(message),
     };
     const github = {
@@ -62,7 +64,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const code = 'contract ChangedContract {}';
   files = files.map(file => ({ sha: gitBlobSha(code), ...file }));
   const report = '## LOW\nMock audit report';
-  const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [] };
+  const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [], outputs: [] };
   const failGitHub = (stage, count) => {
     if (faults.githubFailure?.stage === stage && count === (faults.githubFailure.count ?? 1)) {
       throw Object.assign(new Error('Sensitive SDK details: offline-github-token and confidential audit text'), {
@@ -84,6 +86,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     info: message => calls.info.push(message),
     error: message => calls.errors.push(message),
     setFailed: message => calls.failures.push(message),
+    setOutput: (name, value) => calls.outputs.push({ name, value }),
   };
   const github = {
     context: {
@@ -256,6 +259,30 @@ test('reports partial audit coverage without reporting failed files as successfu
   assert.ok(calls.info.includes('Audit coverage: 1 reported, 1 failed, 1 skipped, 3 changed files.'));
 });
 
+for (const [name, files, faults, counts] of [
+  ['successful', [{ filename: 'Token.sol', status: 'modified' }], {}, [1, 0, 0]],
+  ['skipped', [{ filename: 'README.md', status: 'modified' }], {}, [0, 0, 1]],
+  ['empty', [], {}, [0, 0, 0]],
+  ['partial', [
+    { filename: 'Failed.sol', status: 'modified' },
+    { filename: 'Success.sol', status: 'modified' },
+    { filename: 'README.md', status: 'modified' },
+  ], { providerFailure: true }, [1, 1, 1]],
+  ['all failed', [{ filename: 'Token.sol', status: 'modified' }], { providerFailure: true }, [0, 1, 0]],
+]) {
+  test(`publishes verified JSON coverage for a ${name} audit`, async () => {
+    const { calls, headSha, baseSha } = await runAction(files, '', faults);
+    assert.equal(calls.outputs.length, 1);
+    assert.equal(calls.outputs[0].name, 'audit-coverage');
+    assert.equal(typeof calls.outputs[0].value, 'string');
+    const [reportedFiles, failedFiles, skippedFiles] = counts;
+    assert.deepEqual(JSON.parse(calls.outputs[0].value), {
+      headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
+    });
+    assert.equal(calls.failures.length, failedFiles > 0 ? 1 : 0);
+  });
+}
+
 test('renders untrusted filenames safely without changing the retrieved path', async () => {
   const filename = 'contracts/Token\n::notice::unexpected\r\x1b`##[warning].sol';
   const excluded = 'vendor/Token\n::notice::unexpected.sol';
@@ -337,6 +364,7 @@ for (const [name, snapshots, expectedLists, diagnostic] of [
     assert.deepEqual(calls.content, []);
     assert.deepEqual(calls.fetch, []);
     assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
     assert.equal(calls.failures.length, 1);
     assert.match(calls.failures[0], diagnostic);
   });
@@ -432,6 +460,7 @@ test('fails if the revision changes during the last comment request', async () =
     { filename: 'contracts/Token.sol', status: 'modified' },
   ], '', { snapshots: [{}, {}, {}, {}, { head: { sha: 'different-head' } }], snapshotFailure: true });
   assert.equal(calls.comments.length, 1);
+  assert.deepEqual(calls.outputs, []);
   assert.match(calls.comments[0].body, /Audited head commit: `0123456789abcdef0123456789abcdef01234567`/);
   assert.equal(calls.failures.length, 1);
   assert.match(calls.failures[0], /revision changed/);

@@ -58,6 +58,12 @@ The `api-provider` input accepts `gemini` (default), `openai`, `anthropic`, `dee
 
 The optional `exclude-paths` input accepts comma-separated, case-sensitive glob patterns. Patterns containing `/` match the entire repository-relative path; other patterns match the entire filename at any depth. `*` matches zero or more characters (including `/` in path patterns), and `?` matches exactly one character. Other characters, including brackets and parentheses, are literal. For example, `vendor/*,Generated.sol` excludes everything under `vendor/` and files named `Generated.sol`, but not `NotGenerated.sol` or `Generated.sol.backup.sol`.
 
+## Machine-readable audit coverage
+
+The `audit-coverage` action output is a JSON object with `headSha`, `baseSha`, `changedFiles`, `reportedFiles`, `failedFiles`, and `skippedFiles`. Counts are nonnegative integers and reported + failed + skipped equals changed. Reported means a report was successfully posted, not that the source is vulnerability-free. The output is emitted after the final snapshot check, including for partial or wholly failed file audits; the action still fails when any file audit fails. Non-PR events and fatal errors before final verification (including revision drift) leave the output unset, even if some comments were already posted.
+
+Give the audit step an `id: audit` to consume the result in later steps. For example, a downstream step can use `if: always() && steps.audit.outputs.audit-coverage != ''` and read the counts with `fromJSON(steps.audit.outputs.audit-coverage).reportedFiles`. Check the output is present before parsing it, and treat missing coverage separately from verified zero coverage.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (\`.sol\`), Rust/Anchor (\`.rs\`), and Move (\`.move\`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (\`.py\`, \`.js\`, \`.ts\`) for risk management bugs, calculation errors, or API misuse.

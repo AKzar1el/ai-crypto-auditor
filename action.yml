@@ -31,6 +31,9 @@ inputs:
     description: 'The LLM model to use (e.g., gemini-1.5-pro, gpt-4o, claude-3-5-sonnet-latest)'
     required: false
     default: ''
+outputs:
+  audit-coverage:
+    description: 'JSON coverage with headSha, baseSha, changedFiles, reportedFiles, failedFiles, and skippedFiles; emitted only after final PR snapshot verification.'
 runs:
   using: 'node20'
   main: 'dist/index.js'
