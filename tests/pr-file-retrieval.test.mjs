@@ -28,6 +28,26 @@ test('non-PR events skip without reading credentials or initializing a GitHub cl
   assert.deepEqual(info, ['This action only runs on pull request events.']);
 });
 
+for (const eventName of ['pull_request', 'pull_request_target']) {
+  for (const payload of [{}, { pull_request: null }]) {
+    test(`${eventName} with missing PR payload fails before credentials or API access (${JSON.stringify(payload)})`, async () => {
+      const failures = [];
+      const core = {
+        getInput() { assert.fail('Invalid event must not read action inputs'); },
+        setOutput() { assert.fail('Invalid event must not publish audit coverage'); },
+        info() { assert.fail('Malformed PR event must not be reported as a skip'); },
+        setFailed: message => failures.push(message),
+      };
+      const github = {
+        context: { eventName, payload },
+        getOctokit() { assert.fail('Invalid event must not initialize a client'); },
+      };
+      await action.runInNewContext({ core, github });
+      assert.deepEqual(failures, ['Pull request event is missing its pull request payload.']);
+    });
+  }
+}
+
 for (const pullRequest of [
   { number: 0, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },
   { number: '42', head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },

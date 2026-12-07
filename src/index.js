@@ -253,8 +253,11 @@ function decodeFileContent(data, expectedSha) {
 async function run() {
   try {
     const context = github.context;
-    const eventPr = context.payload.pull_request;
-    if (!eventPr) {
+    const eventPr = context.payload?.pull_request;
+    if (eventPr == null) {
+      if (context.eventName === 'pull_request' || context.eventName === 'pull_request_target') {
+        throw new Error('Pull request event is missing its pull request payload.');
+      }
       core.info("This action only runs on pull request events.");
       return;
     }
