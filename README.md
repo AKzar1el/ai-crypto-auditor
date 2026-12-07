@@ -52,7 +52,7 @@ An audit response must indicate successful completion. Truncated, filtered, or o
 
 Provider responses with a non-null top-level error, or a non-null error on an OpenAI-compatible choice, are rejected even if the HTTP status and finish reason indicate success. Raw provider error details are never included in the diagnostics.
 
-Gemini responses are also rejected if prompt feedback includes a block reason or prompt/candidate safety ratings explicitly mark content as blocked, even when a candidate contains text and reports `STOP`. Unblocked safety ratings do not prevent publication.
+Gemini responses are also rejected if prompt feedback includes a block reason or prompt/candidate safety ratings explicitly mark content as blocked, even when a candidate contains text and reports `STOP`. Malformed prompt feedback or safety-rating collections and non-boolean `blocked` flags also fail the audit. Missing safety metadata, empty rating arrays, and unblocked ratings remain supported.
 
 If a provider includes a response author role, it must be `model` for Gemini or `assistant` for Anthropic and OpenAI-compatible providers. Explicit contradictory or malformed roles fail the individual audit; responses omitting the role remain supported for compatibility.
 

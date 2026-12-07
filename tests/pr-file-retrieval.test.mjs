@@ -670,6 +670,13 @@ for (const [provider, responseOverride] of [
   ['gemini', { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { promptFeedback: { safetyRatings: [{ blocked: true }] }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { candidates: [{ finishReason: 'STOP', safetyRatings: [{ blocked: true }], content: { parts: [{ text: 'Partial report' }] } }] }],
+  ...[null, [], 'invalid'].map(promptFeedback => ['gemini', {
+    promptFeedback, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }],
+  }]),
+  ...[null, {}, [{ blocked: 'true' }], [{ blocked: null }], [null], [[]], ['invalid']].flatMap(safetyRatings => [
+    ['gemini', { promptFeedback: { safetyRatings }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+    ['gemini', { candidates: [{ finishReason: 'STOP', safetyRatings, content: { parts: [{ text: 'Partial report' }] } }] }],
+  ]),
   ['gemini', { candidates: { 0: { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } } } }],
   ['gemini', { candidates: [
     { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } },
@@ -723,7 +730,7 @@ for (const [provider, responseOverride] of [
 }
 
 for (const [provider, responseOverride] of [
-  ['gemini', { promptFeedback: { safetyRatings: [{ blocked: false }] }, candidates: [{ finishReason: 'STOP', safetyRatings: [{ blocked: false }], content: { parts: [
+  ['gemini', { promptFeedback: { safetyRatings: [{ blocked: false }, { category: 'HARM_CATEGORY_HARASSMENT' }] }, candidates: [{ finishReason: 'STOP', safetyRatings: [], content: { parts: [
     { thought: true, text: 'Internal reasoning' }, { thought: false, text: 'First finding', thoughtSignature: 'opaque-signature' }, { text: 'Second finding' },
   ] } }] }],
   ['anthropic', { stop_reason: 'end_turn', content: [

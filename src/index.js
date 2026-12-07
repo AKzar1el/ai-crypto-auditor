@@ -113,11 +113,15 @@ async function callLlm(auditData, provider, apiKey, model) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const candidate = data?.candidates?.[0];
-    // Explicit blocking feedback contradicts a successful finish reason.
-    const hasBlockedRating = ratings => Array.isArray(ratings) && ratings.some(rating => rating?.blocked === true);
-    if (data.promptFeedback?.blockReason != null || hasBlockedRating(data.promptFeedback?.safetyRatings) ||
+    // Missing feedback is allowed; malformed or blocking feedback is not evidence of success.
+    const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const invalidSafetyRatings = ratings => ratings !== undefined && (!Array.isArray(ratings) ||
+      ratings.some(rating => !isRecord(rating) || (Object.hasOwn(rating, 'blocked') && rating.blocked !== false)));
+    const feedback = data.promptFeedback;
+    if ((feedback !== undefined && !isRecord(feedback)) || feedback?.blockReason != null ||
+        invalidSafetyRatings(feedback?.safetyRatings) ||
         candidate?.finishReason !== 'STOP' || unexpectedRole(candidate.content, 'model') ||
-        hasBlockedRating(candidate.safetyRatings)) {
+        invalidSafetyRatings(candidate.safetyRatings)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const parts = candidate.content?.parts;
