@@ -683,6 +683,11 @@ for (const [provider, responseOverride] of [
     ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
   ...[{ type: 'tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'server_tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'unknown' }, { type: 'text', text: 123 }].map(block =>
     ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
+  ...[
+    { type: 'thinking' }, { type: 'thinking', thinking: 123 },
+    { type: 'thinking', thinking: 'Internal reasoning', signature: null },
+    { type: 'redacted_thinking' }, { type: 'redacted_thinking', data: {} },
+  ].map(block => ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
   ...['openai', 'deepseek', 'groq', 'openrouter'].map(provider => [provider, {
     choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
   }]),
@@ -718,7 +723,8 @@ for (const [provider, responseOverride] of [
     { thought: true, text: 'Internal reasoning' }, { thought: false, text: 'First finding', thoughtSignature: 'opaque-signature' }, { text: 'Second finding' },
   ] } }] }],
   ['anthropic', { stop_reason: 'end_turn', content: [
-    { type: 'thinking', thinking: 'Internal reasoning' },
+    { type: 'thinking', thinking: 'Internal reasoning', signature: 'opaque-signature' },
+    { type: 'thinking', thinking: 'Internal reasoning without signature' },
     { type: 'redacted_thinking', data: 'Internal reasoning' },
     { type: 'text', text: 'First finding' }, { type: 'text', text: 'Second finding' },
   ] }],

@@ -131,7 +131,10 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     if (!Array.isArray(data.content) || data.content.some(block =>
       !['text', 'thinking', 'redacted_thinking'].includes(block?.type) ||
-      (block.type === 'text' && typeof block.text !== 'string'))) {
+      (block.type === 'text' && typeof block.text !== 'string') ||
+      (block.type === 'thinking' && (typeof block.thinking !== 'string' ||
+        (Object.hasOwn(block, 'signature') && typeof block.signature !== 'string'))) ||
+      (block.type === 'redacted_thinking' && typeof block.data !== 'string'))) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     report = data.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
