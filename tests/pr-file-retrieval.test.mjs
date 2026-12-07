@@ -766,6 +766,29 @@ test('accepts a completed text response with empty optional refusal and tool met
   assert.match(calls.comments[0].body, /Complete audit report/);
 });
 
+for (const provider of ['gemini', 'openai', 'deepseek', 'groq', 'openrouter']) {
+  for (const index of [undefined, 0, 1, -1, '0', null, 0.5]) {
+    test(`${provider} validates the single requested result index (${JSON.stringify(index)})`, async () => {
+      const report = 'Index-bound audit report';
+      const responseOverride = provider === 'gemini'
+        ? { candidates: [{ index, finishReason: 'STOP', content: { parts: [{ text: report }] } }] }
+        : { choices: [{ index, finish_reason: 'stop', message: { content: report } }] };
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride });
+      const valid = index === undefined || index === 0;
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, valid ? 2 : 1);
+      assert.equal(calls.failures.length, valid ? 0 : 1);
+      assert.equal(calls.errors.length, valid ? 0 : 1);
+      assert.equal(calls.comments.some(comment => comment.body.includes(report)), valid);
+      if (!valid) assert.match(calls.errors[0], /did not complete the audit response/);
+      assert.equal(JSON.parse(calls.outputs[0].value).failedFiles, valid ? 0 : 1);
+    });
+  }
+}
+
 for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
   const expectedRole = provider === 'gemini' ? 'model' : 'assistant';
   for (const role of [expectedRole, 'user', 'tool', null, 123]) {

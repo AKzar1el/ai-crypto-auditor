@@ -52,6 +52,8 @@ An audit response must indicate successful completion. Truncated, filtered, or o
 
 Provider responses with a non-null top-level error, or a non-null error on an OpenAI-compatible choice, are rejected even if the HTTP status and finish reason indicate success. Raw provider error details are never included in the diagnostics.
 
+Gemini and OpenAI-compatible responses may omit the result index for compatibility, but an explicitly supplied index must be the number `0`. A different or malformed index contradicts the single-result request and fails the individual audit.
+
 Anthropic audits require an `end_turn` stop reason and no reported custom stop sequence. The action does not request custom stop sequences, so sequence-stopped or contradictory responses are rejected rather than published as complete audits.
 
 Gemini responses are also rejected if prompt feedback includes a block reason or prompt/candidate safety ratings explicitly mark content as blocked, even when a candidate contains text and reports `STOP`. Malformed prompt feedback or safety-rating collections and non-boolean `blocked` flags also fail the audit. Missing safety metadata, empty rating arrays, and unblocked ratings remain supported.

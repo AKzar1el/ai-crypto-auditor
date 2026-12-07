@@ -106,6 +106,8 @@ async function callLlm(auditData, provider, apiKey, model) {
   let report;
   // Preserve compatibility with omitted roles, but reject explicit non-model authors.
   const unexpectedRole = (message, expected) => message?.role !== undefined && message.role !== expected;
+  // The request asks for one result; an explicit index must identify that result.
+  const unexpectedIndex = result => result?.index !== undefined && result.index !== 0;
 
   if (cleanProvider === "gemini") {
     // Exactly one result is requested; do not silently select from ambiguous responses.
@@ -120,7 +122,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const feedback = data.promptFeedback;
     if ((feedback !== undefined && !isRecord(feedback)) || feedback?.blockReason != null ||
         invalidSafetyRatings(feedback?.safetyRatings) ||
-        candidate?.finishReason !== 'STOP' || unexpectedRole(candidate.content, 'model') ||
+        candidate?.finishReason !== 'STOP' || unexpectedIndex(candidate) || unexpectedRole(candidate.content, 'model') ||
         invalidSafetyRatings(candidate.safetyRatings)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
@@ -154,7 +156,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const choice = data?.choices?.[0];
     const message = choice?.message;
     // A stop reason alone is insufficient if the provider also refused or requested a tool.
-    if (choice?.finish_reason !== 'stop' || choice.error != null || unexpectedRole(message, 'assistant') ||
+    if (choice?.finish_reason !== 'stop' || unexpectedIndex(choice) || choice.error != null || unexpectedRole(message, 'assistant') ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
         message?.function_call != null) {
