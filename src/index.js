@@ -104,6 +104,8 @@ async function callLlm(auditData, provider, apiKey, model) {
     throw new Error(`${provider} API did not complete the audit response.`);
   }
   let report;
+  // Preserve compatibility with omitted roles, but reject explicit non-model authors.
+  const unexpectedRole = (message, expected) => message?.role !== undefined && message.role !== expected;
 
   if (cleanProvider === "gemini") {
     // Exactly one result is requested; do not silently select from ambiguous responses.
@@ -111,7 +113,7 @@ async function callLlm(auditData, provider, apiKey, model) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const candidate = data?.candidates?.[0];
-    if (candidate?.finishReason !== 'STOP') {
+    if (candidate?.finishReason !== 'STOP' || unexpectedRole(candidate.content, 'model')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const parts = candidate.content?.parts;
@@ -124,7 +126,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     report = parts.filter(part => part.thought !== true).map(part => part.text).join('\n');
   } else if (cleanProvider === "anthropic") {
-    if (!['end_turn', 'stop_sequence'].includes(data?.stop_reason)) {
+    if (!['end_turn', 'stop_sequence'].includes(data?.stop_reason) || unexpectedRole(data, 'assistant')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     if (!Array.isArray(data.content) || data.content.some(block =>
@@ -140,7 +142,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const choice = data?.choices?.[0];
     const message = choice?.message;
     // A stop reason alone is insufficient if the provider also refused or requested a tool.
-    if (choice?.finish_reason !== 'stop' || choice.error != null ||
+    if (choice?.finish_reason !== 'stop' || choice.error != null || unexpectedRole(message, 'assistant') ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
         message?.function_call != null) {

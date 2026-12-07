@@ -747,6 +747,32 @@ test('accepts a completed text response with empty optional refusal and tool met
 });
 
 for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
+  const expectedRole = provider === 'gemini' ? 'model' : 'assistant';
+  for (const role of [expectedRole, 'user', 'tool', null, 123]) {
+    test(`${provider} validates an explicit response role (${JSON.stringify(role)})`, async () => {
+      const report = 'Role-bound audit report';
+      const responseOverride = provider === 'gemini'
+        ? { candidates: [{ finishReason: 'STOP', content: { role, parts: [{ text: report }] } }] }
+        : provider === 'anthropic'
+          ? { role, stop_reason: 'end_turn', content: [{ type: 'text', text: report }] }
+          : { choices: [{ finish_reason: 'stop', message: { role, content: report } }] };
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride });
+      assert.equal(calls.fetch.length, 2);
+      const valid = role === expectedRole;
+      assert.equal(calls.comments.length, valid ? 2 : 1);
+      assert.equal(calls.failures.length, valid ? 0 : 1);
+      assert.equal(calls.errors.length, valid ? 0 : 1);
+      assert.equal(calls.comments.some(comment => comment.body.includes(report)), valid);
+      if (!valid) assert.match(calls.errors[0], /did not complete the audit response/);
+      assert.equal(JSON.parse(calls.outputs[0].value).failedFiles, valid ? 0 : 1);
+    });
+  }
+}
+
+for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
   for (const credential of ['offline-api-key', 'offline-github-token']) {
     test(`rejects a reflected configured credential in a ${provider} audit response`, async () => {
       const report = `## LOW\nUnexpected credential: ${credential}`;
