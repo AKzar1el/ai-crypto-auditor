@@ -397,6 +397,8 @@ async function run() {
       } catch (err) {
         failedAudits++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
+        // A failed retrieval may have raced with a PR update.
+        await assertCurrentSnapshot();
         continue;
       }
 
@@ -413,6 +415,7 @@ async function run() {
       } catch (err) {
         failedAudits++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
+        await assertCurrentSnapshot();
         continue;
       }
 
@@ -448,6 +451,7 @@ ${auditReport}
       } catch (err) {
         failedAudits++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
+        await assertCurrentSnapshot();
       }
     }
 

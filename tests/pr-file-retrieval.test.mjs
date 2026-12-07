@@ -518,7 +518,7 @@ for (const [name, snapshot, diagnostic] of [
   });
 }
 
-test('stops before another provider request when the PR changes during a failed audit', async () => {
+test('stops before another source retrieval when the PR changes during a failed audit', async () => {
   const { calls } = await runAction([
     { filename: 'contracts/First.sol', status: 'modified' },
     { filename: 'contracts/Second.sol', status: 'modified' },
@@ -527,11 +527,33 @@ test('stops before another provider request when the PR changes during a failed 
     snapshots: [{}, {}, {}, { head: { sha: 'different-head' } }],
     snapshotFailure: true,
   });
+  assert.equal(calls.content.length, 1);
   assert.equal(calls.fetch.length, 1);
   assert.deepEqual(calls.comments, []);
   assert.equal(calls.errors.length, 1);
+  assert.deepEqual(calls.outputs, []);
   assert.match(calls.failures[0], /revision changed/);
 });
+
+for (const [stage, snapshotIndex, expectedFetches, expectedComments] of [
+  ['retrieval', 2, 0, 0],
+  ['publication', 4, 1, 1],
+]) {
+  test(`stops before another source retrieval when the PR changes during failed ${stage}`, async () => {
+    const snapshots = Array.from({ length: snapshotIndex }, () => ({}));
+    snapshots.push({ head: { sha: 'different-head' } });
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { githubFailure: { stage, status: 503 }, snapshots, snapshotFailure: true });
+    assert.equal(calls.content.length, 1);
+    assert.equal(calls.fetch.length, expectedFetches);
+    assert.equal(calls.comments.length, expectedComments);
+    assert.equal(calls.errors.length, 1);
+    assert.deepEqual(calls.outputs, []);
+    assert.match(calls.failures[0], /revision changed/);
+  });
+}
 
 test('fails if the revision changes during the last comment request', async () => {
   const { calls } = await runAction([
