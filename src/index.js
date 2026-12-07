@@ -208,6 +208,21 @@ function decodeFileContent(data, expectedSha) {
 
 async function run() {
   try {
+    const context = github.context;
+    const eventPr = context.payload.pull_request;
+    if (!eventPr) {
+      core.info("This action only runs on pull request events.");
+      return;
+    }
+
+    const prNumber = eventPr.number;
+    const headSha = eventPr.head?.sha;
+    const baseSha = eventPr.base?.sha;
+    const isCommitSha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+    if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !isCommitSha(headSha) || !isCommitSha(baseSha)) {
+      throw new Error('Pull request event has invalid revision metadata.');
+    }
+
     const githubToken = core.getInput('github-token');
     const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
     // Fail closed rather than sending source code and credentials to a different provider.
@@ -237,18 +252,8 @@ async function run() {
     }
 
     const octokit = github.getOctokit(githubToken);
-    const context = github.context;
-
-    if (!context.payload.pull_request) {
-      core.info("This action only runs on pull request events.");
-      return;
-    }
-
-    const prNumber = context.payload.pull_request.number;
     const owner = context.repo.owner;
     const repo = context.repo.repo;
-    const headSha = context.payload.pull_request.head?.sha;
-    const baseSha = context.payload.pull_request.base?.sha;
     const pullRequest = { owner, repo, pull_number: prNumber };
 
     const checkSnapshot = async () => {

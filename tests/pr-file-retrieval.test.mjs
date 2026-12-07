@@ -10,6 +10,44 @@ assert.ok(source.startsWith(imports));
 // Execute the real action with injected imports, without loading SDKs or credentials.
 const action = new vm.Script(source.slice(imports.length), { filename: 'src/index.js' });
 
+test('non-PR events skip without reading credentials or initializing a GitHub client', async () => {
+  const info = [];
+  const failures = [];
+  const core = {
+    getInput() { assert.fail('Non-PR event must not read action inputs'); },
+    info: message => info.push(message),
+    setFailed: message => failures.push(message),
+  };
+  const github = {
+    context: { payload: {} },
+    getOctokit() { assert.fail('Non-PR event must not initialize a client'); },
+  };
+  await action.runInNewContext({ core, github });
+  assert.deepEqual(failures, []);
+  assert.deepEqual(info, ['This action only runs on pull request events.']);
+});
+
+for (const pullRequest of [
+  { number: 0, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },
+  { number: '42', head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },
+  { number: 42, head: { sha: 'main' }, base: { sha: 'b'.repeat(40) } },
+  { number: 42, head: { sha: 'a'.repeat(40) } },
+]) {
+  test(`invalid PR metadata fails before credentials or API access (${JSON.stringify(pullRequest)})`, async () => {
+    const failures = [];
+    const core = {
+      getInput() { assert.fail('Invalid event must not read action inputs'); },
+      setFailed: message => failures.push(message),
+    };
+    const github = {
+      context: { payload: { pull_request: pullRequest } },
+      getOctokit() { assert.fail('Invalid event must not initialize a client'); },
+    };
+    await action.runInNewContext({ core, github });
+    assert.deepEqual(failures, ['Pull request event has invalid revision metadata.']);
+  });
+}
+
 function gitBlobSha(content) {
   const bytes = Buffer.from(content);
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');

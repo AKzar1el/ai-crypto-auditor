@@ -24,6 +24,8 @@ When a Pull Request is opened or updated, this Action scans the changed files an
 
 If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
 
+Events without a pull request payload are skipped without requiring credentials. Pull request events with an invalid PR number or missing or malformed head/base commit SHAs fail before credentials are read or API clients are initialized.
+
 Supported file extensions are matched case-insensitively; exclusion globs remain case-sensitive and use the original repository path. After verifying the final PR snapshot, the action logs the counts of successfully reported, failed, and skipped files alongside the total changed-file count. A successful run with zero reported files does not imply that any source was audited.
 
 Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.
