@@ -183,7 +183,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
         issues: { async createComment(args) {
           calls.comments.push(args);
           failGitHub('publication', calls.comments.length);
-          return { data: {} };
+          if (calls.comments.length === 1 && 'publicationOverride' in faults) return faults.publicationOverride;
+          return { status: 201, data: { id: calls.comments.length } };
         } },
       } };
       octokit.paginate = async (method, args) => {
@@ -235,7 +236,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -559,6 +560,34 @@ for (const [stage, status, diagnostic, expectedFetches, expectedComments] of [
     assert.deepEqual(calls.errors, [`Failed to audit contracts/First.sol: ${diagnostic}`]);
     assert.match(calls.failures[0], /1 file audit/);
     assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Sensitive|offline-github-token|confidential audit text/);
+  });
+}
+
+for (const [name, response] of [
+  ['missing response', null],
+  ['non-creation status', { status: 200, data: { id: 1 } }],
+  ['missing status', { data: { id: 1 } }],
+  ['missing comment data', { status: 201 }],
+  ['missing comment ID', { status: 201, data: { body: 'Sensitive audit text offline-github-token' } }],
+  ['string comment ID', { status: 201, data: { id: '1' } }],
+  ['nonpositive comment ID', { status: 201, data: { id: 0 } }],
+  ['unsafe comment ID', { status: 201, data: { id: Number.MAX_SAFE_INTEGER + 1 } }],
+]) {
+  test(`does not count an unconfirmed report publication (${name})`, async () => {
+    const { calls, headSha, baseSha } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', { publicationOverride: response });
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, 2, 'An ambiguous publication must not be retried');
+    assert.deepEqual(calls.errors, ['Failed to audit contracts/First.sol: GitHub did not confirm report publication.']);
+    assert.match(calls.failures[0], /1 file audit/);
+    assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Sensitive|offline-github-token/);
+    assert.equal(calls.outputs.length, 1);
+    assert.equal(calls.outputs[0].name, 'audit-coverage');
+    assert.deepEqual(JSON.parse(calls.outputs[0].value), {
+      headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
+    });
   });
 }
 

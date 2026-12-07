@@ -422,12 +422,18 @@ ${auditReport}
 `;
 
         // Post comment to PR
-        await githubRequest('report publication', () => octokit.rest.issues.createComment({
+        const publication = await githubRequest('report publication', () => octokit.rest.issues.createComment({
           owner,
           repo,
           issue_number: prNumber,
           body: commentBody
         }));
+
+        // A resolved request alone is not proof of comment creation. Do not retry an ambiguous write.
+        const commentId = publication?.data?.id;
+        if (publication?.status !== 201 || !Number.isSafeInteger(commentId) || commentId <= 0) {
+          throw new Error('GitHub did not confirm report publication.');
+        }
 
         reportedAudits++;
         core.info(`Audit report posted for ${displayFilename}`);
