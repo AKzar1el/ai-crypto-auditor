@@ -636,6 +636,11 @@ for (const [provider, responseOverride] of [
     choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
   }]),
   ['openai', { choices: [{ finish_reason: 'content_filter', message: { content: 'Partial report' } }] }],
+  ...['openai', 'deepseek', 'groq', 'openrouter'].flatMap(provider => [
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', refusal: 'Refused' } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', tool_calls: [{ id: 'call_1' }] } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', function_call: { name: 'unexpected' } } }] }],
+  ]),
   ['openai', { choices: [{ message: { content: 'Partial report' } }] }],
   ['gemini', { candidates: [{ content: { parts: [{ text: 'Partial report' }] } }] }],
   ['anthropic', { content: [{ type: 'text', text: 'Partial report' }] }],
@@ -675,6 +680,17 @@ for (const [provider, responseOverride] of [
     assert.doesNotMatch(calls.comments[0].body, /Internal reasoning/);
   });
 }
+
+test('accepts a completed text response with empty optional refusal and tool metadata', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    responseOverride: { choices: [{ finish_reason: 'stop', message: {
+      content: 'Complete audit report', refusal: null, tool_calls: [], function_call: null,
+    } }] },
+  });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Complete audit report/);
+});
 
 for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
   for (const credential of ['offline-api-key', 'offline-github-token']) {

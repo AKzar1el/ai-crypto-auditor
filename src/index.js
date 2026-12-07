@@ -119,10 +119,15 @@ async function callLlm(auditData, provider, apiKey, model) {
       .map(block => block.text).join('\n') : undefined;
   } else {
     const choice = data?.choices?.[0];
-    if (choice?.finish_reason !== 'stop') {
+    const message = choice?.message;
+    // A stop reason alone is insufficient if the provider also refused or requested a tool.
+    if (choice?.finish_reason !== 'stop' ||
+        (message?.refusal != null && message.refusal !== '') ||
+        (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+        message?.function_call != null) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
-    report = choice.message?.content;
+    report = message?.content;
   }
   if (typeof report !== 'string' || !report.trim()) {
     throw new Error(`${provider} API returned no audit content.`);
