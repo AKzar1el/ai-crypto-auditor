@@ -666,6 +666,10 @@ for (const [provider, responseOverride] of [
     [provider, { choices: [{ error: { message: 'Sensitive error: offline-api-key' }, finish_reason: 'stop', message: { content: 'Partial report' } }] }],
   ]),
   ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { promptFeedback: { safetyRatings: [{ blocked: true }] }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { candidates: [{ finishReason: 'STOP', safetyRatings: [{ blocked: true }], content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { candidates: { 0: { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } } } }],
   ['gemini', { candidates: [
     { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } },
@@ -719,7 +723,7 @@ for (const [provider, responseOverride] of [
 }
 
 for (const [provider, responseOverride] of [
-  ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [
+  ['gemini', { promptFeedback: { safetyRatings: [{ blocked: false }] }, candidates: [{ finishReason: 'STOP', safetyRatings: [{ blocked: false }], content: { parts: [
     { thought: true, text: 'Internal reasoning' }, { thought: false, text: 'First finding', thoughtSignature: 'opaque-signature' }, { text: 'Second finding' },
   ] } }] }],
   ['anthropic', { stop_reason: 'end_turn', content: [

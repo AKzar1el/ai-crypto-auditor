@@ -113,7 +113,11 @@ async function callLlm(auditData, provider, apiKey, model) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const candidate = data?.candidates?.[0];
-    if (candidate?.finishReason !== 'STOP' || unexpectedRole(candidate.content, 'model')) {
+    // Explicit blocking feedback contradicts a successful finish reason.
+    const hasBlockedRating = ratings => Array.isArray(ratings) && ratings.some(rating => rating?.blocked === true);
+    if (data.promptFeedback?.blockReason != null || hasBlockedRating(data.promptFeedback?.safetyRatings) ||
+        candidate?.finishReason !== 'STOP' || unexpectedRole(candidate.content, 'model') ||
+        hasBlockedRating(candidate.safetyRatings)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const parts = candidate.content?.parts;
