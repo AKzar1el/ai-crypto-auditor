@@ -408,13 +408,30 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.comments.length, 2);
 });
 
+test('accepts a complete changed-file list at GitHub\'s 3,000-file limit', async () => {
+  const files = Array.from({ length: 3000 }, (_, i) => ({
+    filename: `docs/file-${i}.md`, status: 'modified',
+  }));
+  const { calls } = await runAction(files);
+  assert.equal(calls.list.length, 30);
+  assert.equal(calls.snapshots.length, 3);
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.failures, []);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.equal(coverage.changedFiles, 3000);
+  assert.equal(coverage.skippedFiles, 3000);
+});
+
 for (const [name, snapshots, expectedLists, diagnostic] of [
   ['stale head before pagination', [{ head: { sha: 'different-head' } }], 0, /revision changed/],
   ['changed head during pagination', [{}, { head: { sha: 'different-head' } }], 1, /revision changed/],
   ['changed base during pagination', [{}, { base: { sha: 'different-base' } }], 1, /revision changed/],
   ['invalid changed-file count', [{ changed_files: null }], 0, /changed-file count/],
   ['changing file count', [{}, { changed_files: 2 }], 1, /incomplete.*file list/i],
-  ['truncated file list', [{ changed_files: 3001 }, { changed_files: 3001 }], 1, /incomplete.*file list/i],
+  ['truncated file list', [{ changed_files: 3000 }, { changed_files: 3000 }], 1, /incomplete.*file list/i],
+  ['PR exceeding the listing limit', [{ changed_files: 3001 }], 0, /3,000-file listing limit/],
 ]) {
   test(`fails closed for ${name} before sending any source`, async () => {
     const { calls } = await runAction([{ filename: 'contracts/Token.sol', status: 'modified' }], '', {

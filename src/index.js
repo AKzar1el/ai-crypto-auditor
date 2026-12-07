@@ -320,6 +320,10 @@ async function run() {
     core.info(`Fetching files changed in PR #${prNumber}...`);
     // listFiles is not commit-pinned; reject stale or incomplete enumeration before auditing.
     const expectedFileCount = await checkSnapshot();
+    // GitHub's List pull requests files endpoint returns at most 3,000 files.
+    if (expectedFileCount > 3000) {
+      throw new Error('Pull request exceeds GitHub\'s 3,000-file listing limit; split it into smaller pull requests for a complete audit.');
+    }
     const files = await githubRequest('changed-file listing', () => octokit.paginate(octokit.rest.pulls.listFiles, {
       ...pullRequest,
       per_page: 100
