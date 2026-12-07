@@ -99,6 +99,10 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     throw new Error(`${provider} API returned an unreadable JSON response.`);
   }
+  // An explicit error contradicts a successful completion, even in an HTTP 200 response.
+  if (data?.error != null) {
+    throw new Error(`${provider} API did not complete the audit response.`);
+  }
   let report;
 
   if (cleanProvider === "gemini") {
@@ -136,7 +140,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const choice = data?.choices?.[0];
     const message = choice?.message;
     // A stop reason alone is insufficient if the provider also refused or requested a tool.
-    if (choice?.finish_reason !== 'stop' ||
+    if (choice?.finish_reason !== 'stop' || choice.error != null ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
         message?.function_call != null) {

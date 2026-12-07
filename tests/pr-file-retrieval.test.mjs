@@ -630,6 +630,12 @@ test('rejects an unsupported provider before retrieving code or contacting any A
 });
 
 for (const [provider, responseOverride] of [
+  ['gemini', { error: { message: 'Sensitive error: offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['anthropic', { error: { message: 'Sensitive error: offline-api-key' }, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }] }],
+  ...['openai', 'deepseek', 'groq', 'openrouter'].flatMap(provider => [
+    [provider, { error: { message: 'Sensitive error: offline-api-key' }, choices: [{ finish_reason: 'stop', message: { content: 'Partial report' } }] }],
+    [provider, { choices: [{ error: { message: 'Sensitive error: offline-api-key' }, finish_reason: 'stop', message: { content: 'Partial report' } }] }],
+  ]),
   ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { candidates: { 0: { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } } } }],
   ['gemini', { candidates: [
@@ -673,6 +679,8 @@ for (const [provider, responseOverride] of [
     assert.equal(calls.errors.length, 1);
     assert.match(calls.errors[0], /did not complete the audit response/);
     assert.equal(calls.failures.length, 1);
+    assert.ok([...calls.info, ...calls.errors, ...calls.failures, ...calls.comments.map(comment => comment.body)]
+      .every(message => !message.includes('offline-api-key')));
   });
 }
 
@@ -700,7 +708,7 @@ for (const [provider, responseOverride] of [
 
 test('accepts a completed text response with empty optional refusal and tool metadata', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
-    responseOverride: { choices: [{ finish_reason: 'stop', message: {
+    responseOverride: { error: null, choices: [{ error: null, finish_reason: 'stop', message: {
       content: 'Complete audit report', refusal: null, tool_calls: [], function_call: null,
     } }] },
   });
