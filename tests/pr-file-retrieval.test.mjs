@@ -631,6 +631,18 @@ test('rejects an unsupported provider before retrieving code or contacting any A
 
 for (const [provider, responseOverride] of [
   ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { candidates: { 0: { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } } } }],
+  ['gemini', { candidates: [
+    { finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } },
+    { finishReason: 'MAX_TOKENS' },
+  ] }],
+  ['openai', { choices: { 0: { finish_reason: 'stop', message: { content: 'Partial report' } } } }],
+  ['openai', { choices: [
+    { finish_reason: 'stop', message: { content: 'Partial report' } },
+    { finish_reason: 'length' },
+  ] }],
+  ...[{ text: 'Internal reasoning', thought: 'true' }, { text: 'Partial report', thoughtSignature: 123 }].map(part =>
+    ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
   ['anthropic', { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Partial report' }] }],
   ...[{ functionCall: { name: 'unexpected', args: {} } }, { executableCode: { language: 'PYTHON', code: 'pass' } }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }, { text: 123 }].map(part =>
     ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
@@ -666,7 +678,7 @@ for (const [provider, responseOverride] of [
 
 for (const [provider, responseOverride] of [
   ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [
-    { thought: true, text: 'Internal reasoning' }, { text: 'First finding' }, { text: 'Second finding' },
+    { thought: true, text: 'Internal reasoning' }, { thought: false, text: 'First finding', thoughtSignature: 'opaque-signature' }, { text: 'Second finding' },
   ] } }] }],
   ['anthropic', { stop_reason: 'end_turn', content: [
     { type: 'thinking', thinking: 'Internal reasoning' },

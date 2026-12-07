@@ -102,6 +102,10 @@ async function callLlm(auditData, provider, apiKey, model) {
   let report;
 
   if (cleanProvider === "gemini") {
+    // Exactly one result is requested; do not silently select from ambiguous responses.
+    if (!Array.isArray(data?.candidates) || data.candidates.length !== 1) {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
     const candidate = data?.candidates?.[0];
     if (candidate?.finishReason !== 'STOP') {
       throw new Error(`${provider} API did not complete the audit response.`);
@@ -109,6 +113,8 @@ async function callLlm(auditData, provider, apiKey, model) {
     const parts = candidate.content?.parts;
     // This action requests text only; never silently discard unexpected output parts.
     if (!Array.isArray(parts) || parts.some(part => !part || typeof part.text !== 'string' ||
+        (Object.hasOwn(part, 'thought') && typeof part.thought !== 'boolean') ||
+        (Object.hasOwn(part, 'thoughtSignature') && typeof part.thoughtSignature !== 'string') ||
         Object.keys(part).some(key => !['text', 'thought', 'thoughtSignature'].includes(key)))) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
@@ -124,6 +130,9 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     report = data.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
   } else {
+    if (!Array.isArray(data?.choices) || data.choices.length !== 1) {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
     const choice = data?.choices?.[0];
     const message = choice?.message;
     // A stop reason alone is insufficient if the provider also refused or requested a tool.
