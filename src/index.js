@@ -134,7 +134,8 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     report = parts.filter(part => part.thought !== true).map(part => part.text).join('\n');
   } else if (cleanProvider === "anthropic") {
-    if (!['end_turn', 'stop_sequence'].includes(data?.stop_reason) || unexpectedRole(data, 'assistant')) {
+    // No custom stop sequence is requested, so a sequence stop cannot prove completion.
+    if (data?.stop_reason !== 'end_turn' || data.stop_sequence != null || unexpectedRole(data, 'assistant')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     if (!Array.isArray(data.content) || data.content.some(block =>

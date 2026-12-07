@@ -690,6 +690,9 @@ for (const [provider, responseOverride] of [
   ...[{ text: 'Internal reasoning', thought: 'true' }, { text: 'Partial report', thoughtSignature: 123 }].map(part =>
     ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
   ['anthropic', { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Partial report' }] }],
+  ['anthropic', { stop_reason: 'stop_sequence', stop_sequence: 'unexpected', content: [{ type: 'text', text: 'Partial report' }] }],
+  ['anthropic', { stop_reason: 'end_turn', stop_sequence: 'unexpected', content: [{ type: 'text', text: 'Partial report' }] }],
+  ['anthropic', { stop_reason: 'end_turn', stop_sequence: false, content: [{ type: 'text', text: 'Partial report' }] }],
   ...[{ functionCall: { name: 'unexpected', args: {} } }, { executableCode: { language: 'PYTHON', code: 'pass' } }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }, { text: 123 }].map(part =>
     ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
   ...[{ type: 'tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'server_tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'unknown' }, { type: 'text', text: 123 }].map(block =>
@@ -733,7 +736,7 @@ for (const [provider, responseOverride] of [
   ['gemini', { promptFeedback: { safetyRatings: [{ blocked: false }, { category: 'HARM_CATEGORY_HARASSMENT' }] }, candidates: [{ finishReason: 'STOP', safetyRatings: [], content: { parts: [
     { thought: true, text: 'Internal reasoning' }, { thought: false, text: 'First finding', thoughtSignature: 'opaque-signature' }, { text: 'Second finding' },
   ] } }] }],
-  ['anthropic', { stop_reason: 'end_turn', content: [
+  ['anthropic', { stop_reason: 'end_turn', stop_sequence: null, content: [
     { type: 'thinking', thinking: 'Internal reasoning', signature: 'opaque-signature' },
     { type: 'thinking', thinking: 'Internal reasoning without signature' },
     { type: 'redacted_thinking', data: 'Internal reasoning' },
