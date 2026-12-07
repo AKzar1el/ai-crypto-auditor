@@ -26,6 +26,8 @@ If an audit fails for an individual file (including retrieval errors, provider e
 
 Events without a pull request payload are skipped without requiring credentials. Pull request events with an invalid PR number or missing or malformed head/base commit SHAs fail before credentials are read or API clients are initialized.
 
+An empty GitHub token input fails before provider credentials are read or any API client is initialized.
+
 Supported file extensions are matched case-insensitively; exclusion globs remain case-sensitive and use the original repository path. After verifying the final PR snapshot, the action logs the counts of successfully reported, failed, and skipped files alongside the total changed-file count. A successful run with zero reported files does not imply that any source was audited.
 
 Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.

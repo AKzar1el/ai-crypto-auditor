@@ -55,6 +55,24 @@ function gitBlobSha(content) {
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
+test('missing GitHub token fails before reading provider credentials or initializing a client', async () => {
+  const failures = [];
+  const core = {
+    getInput(name) {
+      assert.equal(name, 'github-token');
+      return '';
+    },
+    setOutput() { assert.fail('Invalid configuration must not publish audit coverage'); },
+    setFailed: message => failures.push(message),
+  };
+  const github = {
+    context: { payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
+    getOctokit() { assert.fail('Missing token must not initialize a GitHub client'); },
+  };
+  await action.runInNewContext({ core, github });
+  assert.deepEqual(failures, ['Missing GitHub token input.']);
+});
+
 async function runAction(files, excludePaths = '', faults = {}) {
   const owner = 'test-owner';
   const repo = 'test-repo';

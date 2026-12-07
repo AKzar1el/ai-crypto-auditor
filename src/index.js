@@ -268,6 +268,9 @@ async function run() {
     }
 
     const githubToken = core.getInput('github-token');
+    if (!githubToken) {
+      throw new Error('Missing GitHub token input.');
+    }
     const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
     // Fail closed rather than sending source code and credentials to a different provider.
     if (!['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter'].includes(apiProvider)) {
