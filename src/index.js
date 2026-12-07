@@ -265,7 +265,7 @@ async function run() {
     const prNumber = eventPr.number;
     const headSha = eventPr.head?.sha;
     const baseSha = eventPr.base?.sha;
-    const isCommitSha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+    const isCommitSha = value => typeof value === 'string' && value.length === 40 && /^[0-9a-f]{40}$/.test(value);
     if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !isCommitSha(headSha) || !isCommitSha(baseSha)) {
       throw new Error('Pull request event has invalid revision metadata.');
     }
@@ -376,6 +376,10 @@ async function run() {
 
       let auditData;
       try {
+        // Without a valid expected blob ID, retrieval cannot establish source identity.
+        if (!isCommitSha(file.sha)) {
+          throw new Error('GitHub returned an invalid changed-file blob SHA.');
+        }
         // Fetch file content
         const { data: fileContentData } = await githubRequest('file retrieval', () => octokit.rest.repos.getContent({
           owner,

@@ -32,7 +32,7 @@ Supported file extensions are matched case-insensitively; exclusion globs remain
 
 Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.
 
-The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Mismatched content is rejected before contacting the LLM.
+The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Missing or malformed blob SHAs fail the individual audit before source retrieval; mismatched content is rejected before contacting the LLM. Remaining eligible files are still audited.
 
 Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
 

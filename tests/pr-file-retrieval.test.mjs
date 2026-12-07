@@ -52,6 +52,7 @@ for (const pullRequest of [
   { number: 0, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },
   { number: '42', head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } },
   { number: 42, head: { sha: 'main' }, base: { sha: 'b'.repeat(40) } },
+  { number: 42, head: { sha: 'a'.repeat(40) + '\n' }, base: { sha: 'b'.repeat(40) } },
   { number: 42, head: { sha: 'a'.repeat(40) } },
 ]) {
   test(`invalid PR metadata fails before credentials or API access (${JSON.stringify(pullRequest)})`, async () => {
@@ -630,7 +631,13 @@ for (const [name, data] of [
   });
 }
 
-for (const sha of [undefined, 'not-a-blob-sha', '0000000000000000000000000000000000000000']) {
+for (const [sha, shouldRetrieve] of [
+  [undefined, false],
+  ['not-a-blob-sha', false],
+  ['a'.repeat(40) + '\n', false],
+  ['A'.repeat(40), false],
+  ['0'.repeat(40), true],
+]) {
   test(`rejects missing, invalid or mismatched changed-file SHA: ${sha}`, async () => {
     const { calls } = await runAction([
       { filename: 'contracts/First.sol', status: 'modified', sha },
@@ -639,6 +646,8 @@ for (const sha of [undefined, 'not-a-blob-sha', '0000000000000000000000000000000
       type: 'file', encoding: 'base64', size: Buffer.byteLength('contract ChangedContract {}'),
       content: Buffer.from('contract ChangedContract {}').toString('base64'),
     } });
+    assert.deepEqual(calls.content.map(request => request.path),
+      shouldRetrieve ? ['contracts/First.sol', 'contracts/Second.sol'] : ['contracts/Second.sol']);
     assert.equal(calls.fetch.length, 1);
     assert.equal(calls.comments.length, 1);
     assert.match(calls.errors[0], /blob SHA/);
