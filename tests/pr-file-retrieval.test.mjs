@@ -132,7 +132,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
           const { data } = await method({ ...args, page });
           allFiles.push(...data);
         }
-        return allFiles;
+        return 'listOverride' in faults ? faults.listOverride : allFiles;
       };
       return octokit;
     },
@@ -350,6 +350,34 @@ test('rejects duplicate entries in the changed-file list', async () => {
   assert.deepEqual(calls.comments, []);
   assert.equal(calls.failures.length, 1);
   assert.match(calls.failures[0], /incomplete.*file list/i);
+});
+
+for (const [name, invalidEntry] of [
+  ['null entry', null],
+  ['missing filename', { status: 'modified' }],
+  ['non-string filename', { filename: 42, status: 'modified' }],
+  ['empty filename', { filename: '', status: 'modified' }],
+  ['missing status', { filename: 'contracts/Second.sol' }],
+  ['unknown status', { filename: 'contracts/Second.sol', status: 'unexpected-offline-api-key' }],
+]) {
+  test(`rejects a changed-file list with ${name} before auditing any file`, async () => {
+    const first = { filename: 'contracts/First.sol', status: 'modified', sha: gitBlobSha('contract ChangedContract {}') };
+    const { calls } = await runAction([first, { filename: 'contracts/Second.sol', status: 'modified' }], '', {
+      listOverride: [first, invalidEntry], snapshotFailure: true,
+    });
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
+  });
+}
+
+test('rejects a non-array changed-file list without auditing any file', async () => {
+  const { calls } = await runAction([], '', { listOverride: null, snapshotFailure: true });
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
 });
 
 for (const [name, snapshot, diagnostic] of [

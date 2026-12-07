@@ -32,7 +32,7 @@ Source files must be returned by GitHub as complete, base64-encoded UTF-8 conten
 
 The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Mismatched content is rejected before contacting the LLM.
 
-Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, or duplicate entries fail the run without sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
+Before auditing, the action checks the PR's head and base commits before and after listing changed files. Stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider. Rerun the audit for the current PR revision if the branch changed.
 
 The action rechecks the revision and changed-file count after retrieving each eligible source file, immediately before sending it to the LLM, before publishing each report, and again before completing the run. Revision drift stops the audit, including after a failed provider call. These checks reduce the risk of sending stale source, but cannot eliminate races between API requests. Every report identifies the exact audited head and base commits so that previously posted reports remain attributable even if the PR changes during publication.
 

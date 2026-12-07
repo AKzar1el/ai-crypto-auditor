@@ -275,9 +275,18 @@ async function run() {
       per_page: 100
     }));
     const finalFileCount = await checkSnapshot();
-    if (expectedFileCount !== finalFileCount || files.length !== expectedFileCount ||
-        new Set(files.map(file => file.filename)).size !== files.length) {
+    if (!Array.isArray(files) || expectedFileCount !== finalFileCount || files.length !== expectedFileCount) {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+    }
+    // Validate the entire listing before any source can be retrieved or disclosed.
+    const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
+    const seenFilenames = new Set();
+    for (const file of files) {
+      if (typeof file?.filename !== 'string' || !file.filename ||
+          !validStatuses.has(file.status) || seenFilenames.has(file.filename)) {
+        throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+      }
+      seenFilenames.add(file.filename);
     }
 
     const assertCurrentSnapshot = async () => {
