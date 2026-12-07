@@ -107,16 +107,22 @@ async function callLlm(auditData, provider, apiKey, model) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
     const parts = candidate.content?.parts;
-    report = Array.isArray(parts) ? parts
-      .filter(part => part?.thought !== true && typeof part?.text === 'string')
-      .map(part => part.text).join('\n') : undefined;
+    // This action requests text only; never silently discard unexpected output parts.
+    if (!Array.isArray(parts) || parts.some(part => !part || typeof part.text !== 'string' ||
+        Object.keys(part).some(key => !['text', 'thought', 'thoughtSignature'].includes(key)))) {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
+    report = parts.filter(part => part.thought !== true).map(part => part.text).join('\n');
   } else if (cleanProvider === "anthropic") {
     if (!['end_turn', 'stop_sequence'].includes(data?.stop_reason)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
-    report = Array.isArray(data.content) ? data.content
-      .filter(block => block?.type === 'text' && typeof block.text === 'string')
-      .map(block => block.text).join('\n') : undefined;
+    if (!Array.isArray(data.content) || data.content.some(block =>
+      !['text', 'thinking', 'redacted_thinking'].includes(block?.type) ||
+      (block.type === 'text' && typeof block.text !== 'string'))) {
+      throw new Error(`${provider} API did not complete the audit response.`);
+    }
+    report = data.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
   } else {
     const choice = data?.choices?.[0];
     const message = choice?.message;

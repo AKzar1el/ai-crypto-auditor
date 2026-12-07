@@ -632,6 +632,10 @@ test('rejects an unsupported provider before retrieving code or contacting any A
 for (const [provider, responseOverride] of [
   ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['anthropic', { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Partial report' }] }],
+  ...[{ functionCall: { name: 'unexpected', args: {} } }, { executableCode: { language: 'PYTHON', code: 'pass' } }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }, { text: 123 }].map(part =>
+    ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }, part] } }] }]),
+  ...[{ type: 'tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'server_tool_use', id: 'tool_1', name: 'unexpected', input: {} }, { type: 'unknown' }, { type: 'text', text: 123 }].map(block =>
+    ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
   ...['openai', 'deepseek', 'groq', 'openrouter'].map(provider => [provider, {
     choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
   }]),
@@ -666,6 +670,7 @@ for (const [provider, responseOverride] of [
   ] } }] }],
   ['anthropic', { stop_reason: 'end_turn', content: [
     { type: 'thinking', thinking: 'Internal reasoning' },
+    { type: 'redacted_thinking', data: 'Internal reasoning' },
     { type: 'text', text: 'First finding' }, { type: 'text', text: 'Second finding' },
   ] }],
 ]) {
