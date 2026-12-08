@@ -309,6 +309,12 @@ async function run() {
         String(maxAuditFiles) !== rawMaxAuditFiles)) {
       throw new Error('Invalid max-audit-files. Specify a positive whole number of files.');
     }
+    const rawMaxTotalSourceBytes = core.getInput('max-total-source-bytes');
+    let remainingSourceBytes = rawMaxTotalSourceBytes ? Number(rawMaxTotalSourceBytes) : null;
+    if (rawMaxTotalSourceBytes && (!Number.isSafeInteger(remainingSourceBytes) || remainingSourceBytes < 1 ||
+        String(remainingSourceBytes) !== rawMaxTotalSourceBytes)) {
+      throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
+    }
     
     // Support backwards compatibility for gemini-model
     const model = core.getInput('model') || core.getInput('gemini-model');
@@ -408,6 +414,7 @@ async function run() {
       core.info(`Auditing ${displayFilename} using ${apiProvider}...`);
 
       let auditData;
+      let sourceBytes;
       try {
         // Without a valid expected blob ID, retrieval cannot establish source identity.
         if (!isCommitSha(file.sha)) {
@@ -425,6 +432,10 @@ async function run() {
         if (containsConfiguredCredential(content)) {
           throw new Error('Source contained a configured credential; file was not sent to the provider.');
         }
+        sourceBytes = fileContentData.size; // The decoder has verified the exact byte count.
+        if (remainingSourceBytes !== null && sourceBytes > remainingSourceBytes) {
+          throw new Error('Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.');
+        }
 
         auditData = JSON.stringify({ filename: displayFilename, source: content });
       } catch (err) {
@@ -440,6 +451,8 @@ async function run() {
       await assertCurrentSnapshot();
       let auditReport;
       try {
+        // Charge every attempted disclosure, even if the provider or publication fails.
+        if (remainingSourceBytes !== null) remainingSourceBytes -= sourceBytes;
         auditReport = await callLlm(auditData, apiProvider, apiKey, model);
         // A successful provider response is still untrusted and may reflect credentials.
         if (containsConfiguredCredential(auditReport)) {

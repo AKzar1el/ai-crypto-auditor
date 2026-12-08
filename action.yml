@@ -31,6 +31,10 @@ inputs:
     description: 'Optional positive maximum eligible files per PR; larger audits fail before source retrieval or LLM requests'
     required: false
     default: ''
+  max-total-source-bytes:
+    description: 'Optional positive cumulative UTF-8 source byte budget per run; files exceeding the remaining budget fail without contacting the LLM'
+    required: false
+    default: ''
   gemini-model:
     description: 'Gemini model to use (deprecated: use model instead)'
     required: false

@@ -142,6 +142,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'gemini-model': faults.legacyModel ?? '',
     'max-source-bytes': faults.maxSourceBytes ?? '',
     'max-audit-files': faults.maxAuditFiles ?? '',
+    'max-total-source-bytes': faults.maxTotalSourceBytes ?? '',
   };
   const core = {
     getInput: name => inputs[name] || '',
@@ -158,6 +159,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     getOctokit(token) {
       assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
       assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
+      assert.ok(!faults.invalidTotalSourceLimit, 'Invalid total source limit must not initialize a client');
       assert.equal(token, inputs['github-token']);
       const octokit = { rest: {
         pulls: { async get(args) {
@@ -240,7 +242,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -269,6 +271,17 @@ for (const maxAuditFiles of ['0', '-1', '1.5', '1e3', '0x10', '01', '90071992547
   test(`rejects invalid audit file limit ${maxAuditFiles} before API access`, async () => {
     const { calls } = await runAction([], '', { maxAuditFiles, invalidFileLimit: true });
     assert.deepEqual(calls.failures, ['Invalid max-audit-files. Specify a positive whole number of files.']);
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.outputs, []);
+  });
+}
+
+for (const maxTotalSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
+  test(`rejects invalid total source byte budget ${maxTotalSourceBytes} before API access`, async () => {
+    const { calls } = await runAction([], '', { maxTotalSourceBytes, invalidTotalSourceLimit: true });
+    assert.deepEqual(calls.failures, ['Invalid max-total-source-bytes. Specify a positive whole number of bytes.']);
     assert.deepEqual(calls.snapshots, []);
     assert.deepEqual(calls.list, []);
     assert.deepEqual(calls.fetch, []);
@@ -325,6 +338,67 @@ test('enforces source byte limit, counts oversized UTF-8 files as failed, and au
   assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 1, 1, 0]);
+});
+
+test('enforces a cumulative UTF-8 byte budget at the exact boundary', async () => {
+  const multibyte = '\u00e9'.repeat(30);
+  const normalBytes = Buffer.byteLength('contract ChangedContract {}');
+  const maxTotalSourceBytes = String(Buffer.byteLength(multibyte) + normalBytes);
+  const { calls } = await runAction([
+    { filename: 'Multibyte.sol', status: 'modified', sha: gitBlobSha(multibyte) },
+    { filename: 'Exact.sol', status: 'modified' },
+    { filename: 'Over.sol', status: 'modified' },
+  ], '', {
+    maxTotalSourceBytes,
+    contentOverridePath: 'Multibyte.sol',
+    contentOverrideData: { type: 'file', encoding: 'base64', size: Buffer.byteLength(multibyte), content: Buffer.from(multibyte).toString('base64') },
+  });
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 2);
+  assert.match(calls.comments[1].body, /Exact\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Over.sol: Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [3, 2, 1, 0]);
+});
+
+test('an oversized source does not consume the cumulative budget needed by later eligible files', async () => {
+  const oversized = '\u00e9'.repeat(20);
+  const { calls } = await runAction([
+    { filename: 'Large.sol', status: 'modified', sha: gitBlobSha(oversized) },
+    { filename: 'Excluded.sol', status: 'modified' },
+    { filename: 'Fits.sol', status: 'modified' },
+  ], 'Excluded.sol', {
+    maxTotalSourceBytes: String(Buffer.byteLength('contract ChangedContract {}')),
+    contentOverridePath: 'Large.sol',
+    contentOverrideData: { type: 'file', encoding: 'base64', size: Buffer.byteLength(oversized), content: Buffer.from(oversized).toString('base64') },
+  });
+  assert.deepEqual(calls.content.map(request => request.path), ['Large.sol', 'Fits.sol']);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Fits\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Large.sol: Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.']);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [3, 1, 1, 1]);
+});
+
+test('a failed provider attempt still consumes the cumulative source budget', async () => {
+  const { calls } = await runAction([
+    { filename: 'First.sol', status: 'modified' },
+    { filename: 'Second.sol', status: 'modified' },
+  ], '', {
+    maxTotalSourceBytes: String(Buffer.byteLength('contract ChangedContract {}')),
+    providerFailure: true,
+  });
+  assert.equal(calls.fetch.length, 1);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.errors, [
+    'Failed to audit First.sol: openai API returned HTTP 503.',
+    'Failed to audit Second.sol: Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.',
+  ]);
+  assert.deepEqual(calls.failures, ['2 file audit(s) failed. See errors above for details.']);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 0, 2, 0]);
 });
 
 test('rejects inconsistent encoded length before allocating a decoded buffer', async () => {
