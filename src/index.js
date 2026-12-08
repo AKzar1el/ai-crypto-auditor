@@ -270,7 +270,7 @@ function compileExclusions(patternsStr) {
 
 function formatFilename(filename) {
   // PR filenames are untrusted; keep workflow commands and Markdown delimiters literal.
-  return filename.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069`\\]|::|##\[/g,
+  return filename.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Bidi_Control}`\\]|::|##\[/gu,
     value => Array.from(value, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
