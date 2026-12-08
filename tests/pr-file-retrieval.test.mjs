@@ -191,7 +191,9 @@ async function runAction(files, excludePaths = '', faults = {}) {
           calls.snapshots.push(args);
           failGitHub('snapshot', calls.snapshots.length);
           assert.deepEqual(JSON.parse(JSON.stringify(args)), { owner, repo, pull_number: prNumber });
-          return { data: {
+          const index = calls.snapshots.length - 1;
+          const status = Object.hasOwn(faults.snapshotStatuses ?? [], index) ? faults.snapshotStatuses[index] : 200;
+          return { status, data: {
             number: prNumber, head: { sha: headSha }, base: { sha: baseSha }, changed_files: files.length,
             ...faults.snapshots?.[calls.snapshots.length - 1],
           } };
@@ -209,8 +211,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
             `getContent must use a changed filename, received ${args.path}`);
           assert.equal(args.ref, headSha);
           if (args.path === faults.contentPath) throw new Error('Mock retrieval failure');
-          if (args.path === faults.contentOverridePath) return { data: faults.contentOverrideData };
-          return { data: { type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: Buffer.from(code).toString('base64') } };
+          if (args.path === faults.contentOverridePath) return { status: Object.hasOwn(faults, 'contentOverrideStatus') ? faults.contentOverrideStatus : 200, data: faults.contentOverrideData };
+          return { status: 200, data: { type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: Buffer.from(code).toString('base64') } };
         } },
         issues: { async createComment(args) {
           calls.comments.push(args);
@@ -780,6 +782,31 @@ for (const [name, snapshots, expectedLists, diagnostic] of [
   });
 }
 
+for (const [status, suffix] of [[202, ' (HTTP 202)'], [206, ' (HTTP 206)'], ['200', ''], [undefined, '']]) {
+  test(`rejects an unconfirmed snapshot status (${status}) before any source retrieval`, async () => {
+    const { calls } = await runAction([{ filename: 'contracts/Token.sol', status: 'modified' }], '', {
+      snapshotStatuses: [status], snapshotFailure: true,
+    });
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
+    assert.deepEqual(calls.failures, [`GitHub PR snapshot request failed${suffix}.`]);
+  });
+}
+
+test('rejects a partial snapshot after retrieving source but before sending it to the provider', async () => {
+  const { calls } = await runAction([{ filename: 'contracts/Token.sol', status: 'modified' }], '', {
+    snapshotStatuses: [200, 200, 206], snapshotFailure: true,
+  });
+  assert.equal(calls.content.length, 1);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.outputs, []);
+  assert.deepEqual(calls.failures, ['GitHub PR snapshot request failed (HTTP 206).']);
+});
+
 test('rejects duplicate entries in the changed-file list', async () => {
   const file = { filename: 'contracts/Token.sol', status: 'modified' };
   const { calls } = await runAction([file, file], '', { snapshotFailure: true });
@@ -985,6 +1012,26 @@ for (const [name, response] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
     });
+  });
+}
+
+for (const [status, suffix] of [[202, ' (HTTP 202)'], [206, ' (HTTP 206)'], ['200', ''], [undefined, '']]) {
+  test(`rejects an unconfirmed source retrieval status (${status}) and audits remaining files`, async () => {
+    const code = 'contract ChangedContract {}';
+    const { calls } = await runAction([
+      { filename: 'contracts/First.sol', status: 'modified' },
+      { filename: 'contracts/Second.sol', status: 'modified' },
+    ], '', {
+      contentOverridePath: 'contracts/First.sol', contentOverrideStatus: status,
+      contentOverrideData: { type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: Buffer.from(code).toString('base64') },
+    });
+    assert.equal(calls.content.length, 2);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /contracts\/Second\.sol/);
+    assert.deepEqual(calls.errors, [`Failed to audit contracts/First.sol: GitHub file retrieval failed${suffix}.`]);
+    assert.match(calls.failures[0], /1 file audit/);
+    assert.equal(JSON.parse(calls.outputs[0].value).failedFiles, 1);
   });
 }
 

@@ -217,9 +217,13 @@ async function callLlm(auditData, provider, apiKey, model) {
   return report;
 }
 
-async function githubRequest(operation, request) {
+async function githubRequest(operation, request, expectedStatus = null) {
   try {
-    return await request();
+    const response = await request();
+    if (expectedStatus !== null && response?.status !== expectedStatus) {
+      throw Object.assign(new Error('Unexpected GitHub response status.'), { status: response?.status });
+    }
+    return response;
   } catch (error) {
     // SDK errors can include request details, response bodies, or confidential audit text.
     const status = error?.status;
@@ -408,7 +412,7 @@ async function run() {
     const pullRequest = { owner, repo, pull_number: prNumber };
 
     const checkSnapshot = async () => {
-      const { data } = await githubRequest('PR snapshot request', () => octokit.rest.pulls.get(pullRequest));
+      const { data } = await githubRequest('PR snapshot request', () => octokit.rest.pulls.get(pullRequest), 200);
       if (data?.number !== prNumber) {
         throw new Error('GitHub returned an unexpected or missing pull request number.');
       }
@@ -508,7 +512,7 @@ async function run() {
           repo,
           path: file.filename,
           ref: headSha
-        }));
+        }), 200);
 
         const content = decodeFileContent(fileContentData, file.sha, maxSourceBytes, remainingSourceBytes);
         if (containsConfiguredCredential(content)) {
