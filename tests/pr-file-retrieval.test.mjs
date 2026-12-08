@@ -140,6 +140,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'exclude-paths': excludePaths,
     'model': faults.model ?? '',
     'gemini-model': faults.legacyModel ?? '',
+    'max-source-bytes': faults.maxSourceBytes ?? '',
   };
   const core = {
     getInput: name => inputs[name] || '',
@@ -154,6 +155,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
       payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
     getOctokit(token) {
+      assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
       assert.equal(token, inputs['github-token']);
       const octokit = { rest: {
         pulls: { async get(args) {
@@ -236,7 +238,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   await action.runInNewContext({ core, github, Buffer, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -249,6 +251,40 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   return { calls: recorded, owner, repo, prNumber, headSha, baseSha, code, report };
 }
+
+for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
+  test(`rejects invalid source byte limit ${maxSourceBytes} before API access`, async () => {
+    const { calls } = await runAction([], '', { maxSourceBytes, invalidSourceLimit: true });
+    assert.deepEqual(calls.failures, ['Invalid max-source-bytes. Specify a positive whole number of bytes.']);
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.outputs, []);
+  });
+}
+
+test('enforces source byte limit, counts oversized UTF-8 files as failed, and audits later files at the limit', async () => {
+  const oversized = '\u00e9'.repeat(20);
+  const maxSourceBytes = String(Buffer.byteLength('contract ChangedContract {}'));
+  assert.ok(oversized.length < Number(maxSourceBytes));
+  assert.ok(Buffer.byteLength(oversized) > Number(maxSourceBytes));
+  const { calls } = await runAction([
+    { filename: 'Large.sol', status: 'modified', sha: gitBlobSha(oversized) },
+    { filename: 'AtLimit.sol', status: 'modified' },
+  ], '', {
+    maxSourceBytes,
+    contentOverridePath: 'Large.sol',
+    contentOverrideData: { type: 'file', encoding: 'base64', size: Buffer.byteLength(oversized), content: Buffer.from(oversized).toString('base64') },
+  });
+  assert.equal(calls.content.length, 2);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /AtLimit\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Large.sol: Source exceeds max-source-bytes; file was not sent to the provider.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 1, 1, 0]);
+});
 
 for (const file of [
   { filename: 'Token.sol', status: 'modified' },

@@ -23,6 +23,10 @@ inputs:
     description: 'Comma-separated glob patterns of files to exclude from audit (e.g. *.lock,*.json)'
     required: false
     default: ''
+  max-source-bytes:
+    description: 'Optional positive maximum UTF-8 source bytes per file; oversized files fail without contacting the LLM'
+    required: false
+    default: ''
   gemini-model:
     description: 'Gemini model to use (deprecated: use model instead)'
     required: false

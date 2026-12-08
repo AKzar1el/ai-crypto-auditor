@@ -225,10 +225,13 @@ function formatFilename(filename) {
     value => Array.from(value, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
-function decodeFileContent(data, expectedSha) {
+function decodeFileContent(data, expectedSha, maxSourceBytes) {
   if (data?.type !== 'file' || data.encoding !== 'base64' ||
       typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
     throw new Error('GitHub file content is unavailable or not a base64-encoded file.');
+  }
+  if (maxSourceBytes !== null && data.size > maxSourceBytes) {
+    throw new Error('Source exceeds max-source-bytes; file was not sent to the provider.');
   }
 
   // GitHub wraps base64 lines; Buffer alone would silently accept malformed input.
@@ -289,6 +292,12 @@ async function run() {
       .some(secret => secret && text.includes(secret));
 
     const excludePaths = core.getInput('exclude-paths');
+    const rawMaxSourceBytes = core.getInput('max-source-bytes');
+    const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
+    if (rawMaxSourceBytes && (!Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 1 ||
+        String(maxSourceBytes) !== rawMaxSourceBytes)) {
+      throw new Error('Invalid max-source-bytes. Specify a positive whole number of bytes.');
+    }
     
     // Support backwards compatibility for gemini-model
     const model = core.getInput('model') || core.getInput('gemini-model');
@@ -393,7 +402,7 @@ async function run() {
           ref: headSha
         }));
 
-        const content = decodeFileContent(fileContentData, file.sha);
+        const content = decodeFileContent(fileContentData, file.sha, maxSourceBytes);
         if (containsConfiguredCredential(content)) {
           throw new Error('Source contained a configured credential; file was not sent to the provider.');
         }
