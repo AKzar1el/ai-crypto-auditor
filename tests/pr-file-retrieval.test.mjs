@@ -1001,8 +1001,35 @@ for (const [sha, shouldRetrieve] of [
   });
 }
 
+for (const [label, code, encoded] of [
+  ['nonzero one-byte padding bits', 'a', 'YR=='],
+  ['nonzero two-byte padding bits', 'ab', 'YWJ='],
+  ['interior padding', 'a', 'Y=Q='],
+  ['URL-safe alphabet', '~??', 'fj8_'],
+  ['non-CRLF whitespace', 'a', 'YQ=\t'],
+  ['Unicode line separator', 'a', 'YQ=\u2028'],
+  ['unexpected padding', 'abc', 'YWJ='],
+]) {
+  test(`rejects noncanonical base64 (${label}) even with the expected blob SHA`, async () => {
+    const { calls } = await runAction([
+      { filename: 'Malformed.sol', status: 'modified', sha: gitBlobSha(code) },
+      { filename: 'Valid.sol', status: 'modified' },
+    ], '', { contentOverridePath: 'Malformed.sol', contentOverrideData: {
+      type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: encoded,
+    } });
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Valid\.sol/);
+    assert.deepEqual(calls.errors, ['Failed to audit Malformed.sol: GitHub file content is incomplete or invalid base64.']);
+    assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+  });
+}
+
 for (const [label, code] of [
   ['empty', ''],
+  ['one-byte padding', 'a'],
+  ['two-byte padding', 'ab'],
+  ['no padding', 'abc'],
   ['line-wrapped Unicode', 'contract Token {} // \u03bb'],
   ['BOM and replacement character', '\uFEFFcontract Token {} // \uFFFD \u{1F512}'],
 ]) {
@@ -1035,6 +1062,33 @@ test('rejects malformed UTF-8 even when the source bytes match the listed blob S
   assert.equal(calls.comments.length, 1);
   assert.match(calls.comments[0].body, /Valid\.sol/);
   assert.deepEqual(calls.errors, ['Failed to audit Malformed.sol: GitHub file content is not valid UTF-8.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+});
+
+test('validates canonical base64 without re-encoding decoded source', async () => {
+  const decoded = [];
+  const buffer = {
+    from(value, encoding) {
+      assert.equal(encoding, 'base64');
+      decoded.push(value);
+      const bytes = Buffer.from(value, encoding);
+      bytes.toString = () => assert.fail('Decoded source must not be re-encoded');
+      return bytes;
+    },
+  };
+  const { calls, code } = await runAction([
+    { filename: 'Malformed.sol', status: 'modified', sha: gitBlobSha('a') },
+    { filename: 'Valid.sol', status: 'modified' },
+  ], '', {
+    contentOverridePath: 'Malformed.sol',
+    contentOverrideData: { type: 'file', encoding: 'base64', size: 1, content: 'YR==' },
+    buffer,
+  });
+  assert.deepEqual(decoded, [Buffer.from(code).toString('base64')]);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Valid\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Malformed.sol: GitHub file content is incomplete or invalid base64.']);
   assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
 });
 

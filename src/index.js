@@ -294,8 +294,18 @@ function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceByt
   if (encoded.length !== Math.ceil(data.size / 3) * 4) {
     throw new Error('GitHub file content is incomplete or invalid base64.');
   }
+  // Validate the alphabet, required padding and zero unused bits before decoding.
+  // The final sextet of a one-byte or two-byte remainder has 4 or 2 unused bits.
+  const canonicalBase64 = [
+    /^[A-Za-z0-9+/]*$/,
+    /^[A-Za-z0-9+/]*[AQgw]==$/,
+    /^[A-Za-z0-9+/]*[AEIMQUYcgkosw048]=$/,
+  ][data.size % 3];
+  if (!canonicalBase64.test(encoded)) {
+    throw new Error('GitHub file content is incomplete or invalid base64.');
+  }
   const bytes = Buffer.from(encoded, 'base64');
-  if (bytes.length !== data.size || bytes.toString('base64') !== encoded) {
+  if (bytes.length !== data.size) {
     throw new Error('GitHub file content is incomplete or invalid base64.');
   }
 
