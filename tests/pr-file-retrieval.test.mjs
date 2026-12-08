@@ -907,6 +907,38 @@ for (const [provider, responseOverride] of [
   });
 }
 
+test('enforces the complete comment size limit without truncating reports or skipping later files', async () => {
+  const files = [
+    { filename: 'contracts/First.sol', status: 'modified' },
+    { filename: 'contracts/Second.sol', status: 'modified' },
+  ];
+  const baseline = await runAction(files);
+  const overhead = baseline.calls.comments[0].body.length - baseline.report.length;
+  const limit = 65_536;
+  for (const extra of [0, 1]) {
+    const report = 'x'.repeat(limit - overhead + extra);
+    const { calls } = await runAction(files, '', {
+      responseOverride: { choices: [{ finish_reason: 'stop', message: { content: report } }] },
+    });
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, extra ? 1 : 2);
+    if (extra) {
+      assert.match(calls.errors[0], /report exceeds.*comment size limit/i);
+      assert.equal(calls.failures.length, 1);
+    } else {
+      assert.equal(calls.comments[0].body.length, limit);
+      assert.ok(calls.comments[0].body.includes(report));
+      assert.deepEqual(calls.errors, []);
+      assert.deepEqual(calls.failures, []);
+    }
+    assert.match(calls.comments.at(-1).body, /contracts\/Second\.sol/);
+    const coverage = JSON.parse(calls.outputs[0].value);
+    assert.equal(coverage.reportedFiles, 2 - extra);
+    assert.equal(coverage.failedFiles, extra);
+    assert.equal(coverage.skippedFiles, 0);
+  }
+});
+
 test('accepts a completed text response with empty optional refusal, tool, audio and streaming metadata', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
     responseOverride: { error: null, choices: [{ error: null, finish_reason: 'stop', delta: null, message: {

@@ -437,6 +437,12 @@ ${auditReport}
 *Audited automatically by [AI Crypto Auditor](https://github.com/${owner}/${repo}) using ${apiProvider} AI.*
 `;
 
+        // Bound the complete comment, including its heading and attribution.
+        // Do not truncate a security audit or publish incomplete findings.
+        if (commentBody.length > 65_536) {
+          throw new Error('Audit report exceeds the GitHub comment size limit; report was not published.');
+        }
+
         // Post comment to PR
         const publication = await githubRequest('report publication', () => octokit.rest.issues.createComment({
           owner,
