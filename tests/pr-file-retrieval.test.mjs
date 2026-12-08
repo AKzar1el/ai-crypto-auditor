@@ -269,7 +269,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, fetch, AbortSignal, createHash });
+  await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, TextDecoder, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
@@ -350,7 +350,7 @@ test('applies a fresh 60-second timeout to every real SDK request, including pag
     return signal;
   };
   let providerCalls = 0;
-  await action.runInNewContext({ core, github, Buffer, createHash, AbortSignal: { timeout },
+  await action.runInNewContext({ core, github, Buffer, TextDecoder, createHash, AbortSignal: { timeout },
     fetch: async (_url, options) => {
       providerCalls++;
       assert.equal(options.signal, signals.at(-1));
@@ -1594,7 +1594,11 @@ test('reads highly fragmented provider bodies without retaining a chunk list', a
     },
   });
   const buffer = {
-    from: Buffer.from,
+    from(value, encoding) {
+      assert.equal(typeof value, 'string', 'Provider response bytes must not be copied into a Buffer');
+      if (encoding === 'utf8') assert.equal(value, 'contract ChangedContract {}', 'Provider text must not be re-encoded for validation');
+      return Buffer.from(value, encoding);
+    },
     concat() { assert.fail('Provider response must not accumulate a chunk list'); },
   };
   const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody, buffer });
@@ -1608,6 +1612,10 @@ test('preserves UTF-8 BOM compatibility and measures response size in bytes', as
   const { calls: accepted } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody: json });
   assert.deepEqual(accepted.failures, []);
   assert.equal(accepted.comments.length, 1);
+
+  const { calls: doubleBom } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody: '\uFEFF' + json });
+  assert.equal(doubleBom.comments.length, 0);
+  assert.deepEqual(doubleBom.errors, ['Failed to audit Vault.sol: openai API returned an unreadable JSON response.']);
 
   const prefix = '{"metadata":"';
   const suffix = '","choices":[{"finish_reason":"stop","message":{"content":"Audit report"}}]}';

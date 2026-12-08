@@ -41,14 +41,9 @@ async function readProviderJson(response) {
       bytes.set(value, total);
       total = required;
     }
-    // Reject malformed UTF-8 rather than publishing JSON with silently replaced bytes.
-    const body = Buffer.from(bytes.subarray(0, total));
-    const text = body.toString('utf8');
-    if (!Buffer.from(text, 'utf8').equals(body)) {
-      throw new Error('Invalid response encoding.');
-    }
-    // Preserve compatibility with an initial UTF-8 BOM.
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    // Validate UTF-8 directly from the bounded view, without copying or re-encoding it.
+    // TextDecoder also consumes a single initial UTF-8 BOM by default.
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total)));
   } finally {
     reader.releaseLock();
   }
