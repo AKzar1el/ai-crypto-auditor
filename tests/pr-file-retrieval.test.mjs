@@ -244,23 +244,28 @@ async function runAction(files, excludePaths = '', faults = {}) {
       throw new DOMException('Sensitive timeout details: offline-api-key', 'TimeoutError');
     }
     if (calls.fetch.length === 1 && faults.invalidJson) {
-      return { ok: true, json: async () => { throw new SyntaxError('Sensitive response: offline-api-key'); } };
+      return new Response('Sensitive response: offline-api-key');
     }
     if (calls.fetch.length === 1 && faults.bodyTimeout) {
-      return { ok: true, json: async () => { throw new DOMException('Sensitive response: offline-api-key', 'AbortError'); } };
+      return new Response(new ReadableStream({ start(controller) {
+        controller.error(new DOMException('Sensitive response: offline-api-key', 'AbortError'));
+      } }));
+    }
+    if (calls.fetch.length === 1 && faults.responseBody) {
+      return new Response(faults.responseBody);
     }
     if (calls.fetch.length === 1 && faults.emptyReport) {
-      return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '   ' } }] }) };
+      return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '   ' } }] }));
     }
     if (calls.fetch.length === 1 && faults.responseOverride) {
-      return { ok: true, json: async () => faults.responseOverride };
+      return new Response(JSON.stringify(faults.responseOverride));
     }
-    return { ok: true, json: async () => ({
+    return new Response(JSON.stringify({
       choices: [{ finish_reason: 'stop', message: { content: report } }],
       candidates: [{ finishReason: 'STOP', content: { parts: [{ text: report }] } }],
       stop_reason: 'end_turn',
       content: [{ type: 'text', text: report }],
-    }) };
+    }));
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
@@ -268,7 +273,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -349,7 +354,7 @@ test('applies a fresh 60-second timeout to every real SDK request, including pag
     fetch: async (_url, options) => {
       providerCalls++;
       assert.equal(options.signal, signals.at(-1));
-      return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] }) };
+      return json({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
     },
   });
   assert.deepEqual(failures, []);
@@ -510,6 +515,7 @@ test('rejects inconsistent encoded length before allocating a decoded buffer', a
   const oversized = 'YWFh'.repeat(1024);
   const decoded = [];
   const buffer = {
+    concat: Buffer.concat,
     from(value, encoding) {
       if (encoding === 'base64') decoded.push(value);
       return Buffer.from(value, encoding);
@@ -1474,3 +1480,55 @@ for (const [name, faults, diagnostic] of [
     assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /offline-api-key|Sensitive/);
   });
 }
+
+test('accepts a complete provider response exactly at the body limit', async () => {
+  const json = JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
+  const responseBody = json.padEnd(1024 * 1024, ' ');
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Audit report/);
+});
+
+test('preserves UTF-8 BOM compatibility and measures response size in bytes', async () => {
+  const json = '\uFEFF' + JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
+  const { calls: accepted } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody: json });
+  assert.deepEqual(accepted.failures, []);
+  assert.equal(accepted.comments.length, 1);
+
+  const prefix = '{"metadata":"';
+  const suffix = '","choices":[{"finish_reason":"stop","message":{"content":"Audit report"}}]}';
+  const padding = 1024 * 1024 + 1 - Buffer.byteLength(prefix + suffix);
+  const responseBody = prefix + '\u00e9'.repeat(Math.floor(padding / 2)) + 'a'.repeat(padding % 2) + suffix;
+  assert.equal(Buffer.byteLength(responseBody), 1024 * 1024 + 1);
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody });
+  assert.equal(calls.comments.length, 0);
+  assert.match(calls.errors[0], /exceeds the 1 MiB body limit/);
+  assert.equal(JSON.parse(calls.outputs[0].value).failedFiles, 1);
+});
+
+test('cancels oversized streamed responses and continues auditing later files', async () => {
+  let cancelled = false;
+  let produced = 0;
+  const responseBody = new ReadableStream({
+    pull(controller) {
+      produced++;
+      controller.enqueue(new Uint8Array(256 * 1024).fill(32));
+      if (produced === 10) controller.close();
+    },
+    cancel() { cancelled = true; },
+  });
+  const { calls } = await runAction([
+    { filename: 'First.sol', status: 'modified' },
+    { filename: 'Second.sol', status: 'modified' },
+  ], '', { responseBody });
+  assert.equal(cancelled, true);
+  assert.ok(produced < 10);
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Second\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit First.sol: openai API response exceeds the 1 MiB body limit.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+});

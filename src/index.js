@@ -12,6 +12,35 @@ Format your response in professional Markdown. Use clear headings for vulnerabil
 - **Line/Location**: Code snippet or line in the original decoded source.
 - **Recommendation**: How to fix it.`;
 
+// Bound the decoded HTTP body, including reasoning and provider metadata, before parsing JSON.
+const MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
+class ProviderResponseTooLarge extends Error {}
+
+async function readProviderJson(response) {
+  if (!response.body) throw new Error('Missing response body.');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_PROVIDER_RESPONSE_BYTES) {
+        // Stop consuming the body without waiting for cancellation to settle.
+        void reader.cancel().catch(() => {});
+        throw new ProviderResponseTooLarge();
+      }
+      chunks.push(value);
+    }
+    // Match Fetch's JSON decoding behavior, including stripping an initial UTF-8 BOM.
+    const text = Buffer.concat(chunks, total).toString('utf8');
+    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function callLlm(auditData, provider, apiKey, model) {
   let url = "";
   let headers = { "Content-Type": "application/json" };
@@ -92,8 +121,11 @@ async function callLlm(auditData, provider, apiKey, model) {
 
   let data;
   try {
-    data = await response.json();
+    data = await readProviderJson(response);
   } catch (error) {
+    if (error instanceof ProviderResponseTooLarge) {
+      throw new Error(`${provider} API response exceeds the 1 MiB body limit.`);
+    }
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
       throw new Error(`${provider} API request timed out.`);
     }

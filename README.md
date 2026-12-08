@@ -54,6 +54,8 @@ Audit instructions are sent separately from the JSON-encoded filename and source
 
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
 
+Successful provider response bodies are limited to 1 MiB of decoded HTTP bytes, including reasoning and metadata. Oversized responses are cancelled before JSON parsing, counted as individual audit failures, and never published as partial reports. Remaining eligible files are still audited.
+
 Gemini authentication uses the `x-goog-api-key` request header, not a URL query parameter. For Gemini, specify a bare model ID (for example, `gemini-2.5-flash`), not a full URL or a `models/` path. Invalid model IDs fail before any PR files are retrieved.
 
 For all providers, the effective `model` (or legacy `gemini-model`) input must not contain the exact configured API key or GitHub token. The action rejects such configuration before contacting GitHub or the provider, without exposing the credential in diagnostics.
