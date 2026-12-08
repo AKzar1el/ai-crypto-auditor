@@ -340,6 +340,8 @@ async function run() {
     const seenFilenames = new Set();
     for (const file of files) {
       if (typeof file?.filename !== 'string' || !file.filename ||
+          file.filename.includes('\0') ||
+          file.filename.split('/').some(segment => !segment || segment === '.' || segment === '..') ||
           !validStatuses.has(file.status) || seenFilenames.has(file.filename)) {
         throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
       }

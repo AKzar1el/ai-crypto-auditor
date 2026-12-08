@@ -36,6 +36,8 @@ The action also verifies the Git blob SHA of the decoded bytes against the PR ch
 
 Before auditing, the action checks the PR number and its head and base commits before and after listing changed files. Every subsequent snapshot check also requires the same PR number. Missing or mismatched PR numbers, stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider when detected during listing. Rerun the audit for the current PR revision if the branch changed.
 
+Changed filenames must be repository-relative Git paths: absolute paths, empty path segments, `.` or `..` segments, and NUL characters are rejected before any source retrieval. Valid paths are passed to GitHub unchanged.
+
 GitHub's [pull request files endpoint](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) returns at most 3,000 changed files. Pull requests exceeding that limit fail before pagination or source retrieval; split them into smaller pull requests for a complete audit. A PR with exactly 3,000 files is supported if the listing is complete.
 
 The action rechecks the revision and changed-file count after retrieving each eligible source file, immediately before sending it to the LLM, before publishing each report, and again before completing the run. Failed retrieval, provider, or publication attempts trigger a snapshot check before processing another file. Revision drift stops the audit. These checks reduce the risk of sending stale source, but cannot eliminate races between API requests. Every report identifies the exact audited head and base commits so that previously posted reports remain attributable even if the PR changes during publication.

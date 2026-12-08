@@ -467,6 +467,12 @@ for (const [name, invalidEntry] of [
   ['missing filename', { status: 'modified' }],
   ['non-string filename', { filename: 42, status: 'modified' }],
   ['empty filename', { filename: '', status: 'modified' }],
+  ['absolute filename', { filename: '/contracts/Second.sol', status: 'modified' }],
+  ['empty path segment', { filename: 'contracts//Second.sol', status: 'modified' }],
+  ['trailing separator', { filename: 'contracts/Second.sol/', status: 'modified' }],
+  ['dot path segment', { filename: 'contracts/./Second.sol', status: 'modified' }],
+  ['parent path segment', { filename: 'contracts/../Second.sol', status: 'modified' }],
+  ['NUL in filename', { filename: 'contracts/Second\0.sol', status: 'modified' }],
   ['missing status', { filename: 'contracts/Second.sol' }],
   ['unknown status', { filename: 'contracts/Second.sol', status: 'unexpected-offline-api-key' }],
 ]) {
@@ -478,6 +484,7 @@ for (const [name, invalidEntry] of [
     assert.deepEqual(calls.content, []);
     assert.deepEqual(calls.fetch, []);
     assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
     assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
   });
 }
