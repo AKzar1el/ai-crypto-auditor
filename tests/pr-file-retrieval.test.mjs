@@ -989,8 +989,12 @@ for (const [sha, shouldRetrieve] of [
   });
 }
 
-for (const code of ['', 'contract Token {} // \u03bb']) {
-  test(`accepts valid ${code ? 'line-wrapped Unicode' : 'empty'} file content`, async () => {
+for (const [label, code] of [
+  ['empty', ''],
+  ['line-wrapped Unicode', 'contract Token {} // \u03bb'],
+  ['BOM and replacement character', '\uFEFFcontract Token {} // \uFFFD \u{1F512}'],
+]) {
+  test(`accepts valid ${label} file content`, async () => {
     const bytes = Buffer.from(code, 'utf8');
     const encoded = bytes.toString('base64').replace(/(.{4})/g, '$1\r\n');
     const { calls } = await runAction([
@@ -1006,6 +1010,21 @@ for (const code of ['', 'contract Token {} // \u03bb']) {
     assert.equal(auditData.source, code);
   });
 }
+
+test('rejects malformed UTF-8 even when the source bytes match the listed blob SHA', async () => {
+  const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0xc3, 0x28]);
+  const { calls } = await runAction([
+    { filename: 'Malformed.sol', status: 'modified', sha: gitBlobSha(bytes) },
+    { filename: 'Valid.sol', status: 'modified' },
+  ], '', { contentOverridePath: 'Malformed.sol', contentOverrideData: {
+    type: 'file', encoding: 'base64', size: bytes.length, content: bytes.toString('base64'),
+  } });
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Valid\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Malformed.sol: GitHub file content is not valid UTF-8.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+});
 
 for (const credential of ['offline-api-key', 'offline-github-token']) {
   test(`blocks a configured credential in source before sending it to the provider (${credential})`, async () => {

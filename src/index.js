@@ -293,8 +293,11 @@ function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceByt
     throw new Error('GitHub file content is incomplete or invalid base64.');
   }
 
-  const content = bytes.toString('utf8');
-  if (!Buffer.from(content, 'utf8').equals(bytes)) {
+  let content;
+  try {
+    // Validate without allocating a second source buffer; preserve any source BOM.
+    content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
     throw new Error('GitHub file content is not valid UTF-8.');
   }
   // Verify Git blob identity independently of the Contents API metadata.
