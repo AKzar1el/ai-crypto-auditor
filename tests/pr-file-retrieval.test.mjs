@@ -907,6 +907,22 @@ for (const [provider, responseOverride] of [
   });
 }
 
+test('places trusted audit provenance before untrusted Markdown and links to the auditor project', async () => {
+  const report = '## HIGH\n```solidity\nUnterminated code fence';
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    responseOverride: { choices: [{ finish_reason: 'stop', message: { content: report } }] },
+  });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  const body = calls.comments[0].body;
+  const metadata = body.slice(0, body.indexOf(report));
+  assert.match(metadata, /Audited head commit: `[a-f0-9]{40}`; base commit: `[a-f0-9]{40}`/);
+  assert.match(metadata, /\[AI Crypto Auditor\]\(https:\/\/github\.com\/AKzar1el\/ai-crypto-auditor\)/);
+  assert.match(metadata, /review AI-generated findings before relying on them/i);
+  assert.ok(body.endsWith(`${report}\n`));
+  assert.doesNotMatch(body, /https:\/\/github\.com\/test-owner\/test-repo/);
+});
+
 test('enforces the complete comment size limit without truncating reports or skipping later files', async () => {
   const files = [
     { filename: 'contracts/First.sol', status: 'modified' },
