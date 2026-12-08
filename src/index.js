@@ -309,17 +309,17 @@ function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceByt
     throw new Error('GitHub file content is incomplete or invalid base64.');
   }
 
+  // Verify Git blob identity before allocating text for unverified source bytes.
+  const blobSha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  if (typeof expectedSha !== 'string' || !/^[0-9a-f]{40}$/.test(expectedSha) || blobSha !== expectedSha) {
+    throw new Error('GitHub file content does not match the changed-file blob SHA.');
+  }
   let content;
   try {
     // Validate without allocating a second source buffer; preserve any source BOM.
     content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     throw new Error('GitHub file content is not valid UTF-8.');
-  }
-  // Verify Git blob identity independently of the Contents API metadata.
-  const blobSha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-  if (typeof expectedSha !== 'string' || !/^[0-9a-f]{40}$/.test(expectedSha) || blobSha !== expectedSha) {
-    throw new Error('GitHub file content does not match the changed-file blob SHA.');
   }
   return content;
 }

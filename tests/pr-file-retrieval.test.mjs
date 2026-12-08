@@ -269,7 +269,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, TextDecoder, fetch, AbortSignal, createHash });
+  await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
@@ -1049,6 +1049,31 @@ for (const [label, code] of [
     assert.equal(auditData.source, code);
   });
 }
+
+test('rejects a mismatched blob before decoding source text', async () => {
+  const decodedSources = [];
+  class TrackingTextDecoder extends TextDecoder {
+    decode(bytes, options) {
+      if (this.ignoreBOM) decodedSources.push(Buffer.from(bytes).toString('utf8'));
+      return super.decode(bytes, options);
+    }
+  }
+  const different = Buffer.from('contract Different {}');
+  const { calls, code } = await runAction([
+    { filename: 'Mismatch.sol', status: 'modified' },
+    { filename: 'Valid.sol', status: 'modified' },
+  ], '', {
+    contentOverridePath: 'Mismatch.sol',
+    contentOverrideData: { type: 'file', encoding: 'base64', size: different.length, content: different.toString('base64') },
+    textDecoder: TrackingTextDecoder,
+  });
+  assert.deepEqual(decodedSources, [code]);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Valid\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit Mismatch.sol: GitHub file content does not match the changed-file blob SHA.']);
+  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+});
 
 test('rejects malformed UTF-8 even when the source bytes match the listed blob SHA', async () => {
   const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0xc3, 0x28]);
