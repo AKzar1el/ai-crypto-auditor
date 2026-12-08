@@ -265,13 +265,17 @@ function formatFilename(filename) {
     value => Array.from(value, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
-function decodeFileContent(data, expectedSha, maxSourceBytes) {
+function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceBytes) {
   if (data?.type !== 'file' || data.encoding !== 'base64' ||
       typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
     throw new Error('GitHub file content is unavailable or not a base64-encoded file.');
   }
   if (maxSourceBytes !== null && data.size > maxSourceBytes) {
     throw new Error('Source exceeds max-source-bytes; file was not sent to the provider.');
+  }
+  // Reject over-budget source before normalizing or decoding its base64 content.
+  if (remainingSourceBytes !== null && data.size > remainingSourceBytes) {
+    throw new Error('Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.');
   }
 
   // GitHub wraps base64 lines; Buffer alone would silently accept malformed input.
@@ -477,14 +481,11 @@ async function run() {
           ref: headSha
         }));
 
-        const content = decodeFileContent(fileContentData, file.sha, maxSourceBytes);
+        const content = decodeFileContent(fileContentData, file.sha, maxSourceBytes, remainingSourceBytes);
         if (containsConfiguredCredential(content)) {
           throw new Error('Source contained a configured credential; file was not sent to the provider.');
         }
         sourceBytes = fileContentData.size; // The decoder has verified the exact byte count.
-        if (remainingSourceBytes !== null && sourceBytes > remainingSourceBytes) {
-          throw new Error('Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.');
-        }
 
         auditData = JSON.stringify({ filename: displayFilename, source: content });
       } catch (err) {

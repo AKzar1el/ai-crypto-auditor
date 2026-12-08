@@ -474,7 +474,15 @@ test('enforces a cumulative UTF-8 byte budget at the exact boundary', async () =
 
 test('an oversized source does not consume the cumulative budget needed by later eligible files', async () => {
   const oversized = '\u00e9'.repeat(20);
-  const { calls } = await runAction([
+  const decoded = [];
+  const buffer = {
+    concat: Buffer.concat,
+    from(value, encoding) {
+      if (encoding === 'base64') decoded.push(value);
+      return Buffer.from(value, encoding);
+    },
+  };
+  const { calls, code } = await runAction([
     { filename: 'Large.sol', status: 'modified', sha: gitBlobSha(oversized) },
     { filename: 'Excluded.sol', status: 'modified' },
     { filename: 'Fits.sol', status: 'modified' },
@@ -482,7 +490,9 @@ test('an oversized source does not consume the cumulative budget needed by later
     maxTotalSourceBytes: String(Buffer.byteLength('contract ChangedContract {}')),
     contentOverridePath: 'Large.sol',
     contentOverrideData: { type: 'file', encoding: 'base64', size: Buffer.byteLength(oversized), content: Buffer.from(oversized).toString('base64') },
+    buffer,
   });
+  assert.deepEqual(decoded, [Buffer.from(code).toString('base64')], 'Over-budget source must not be decoded');
   assert.deepEqual(calls.content.map(request => request.path), ['Large.sol', 'Fits.sol']);
   assert.equal(calls.fetch.length, 1);
   assert.equal(calls.comments.length, 1);
