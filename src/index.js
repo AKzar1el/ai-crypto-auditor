@@ -229,10 +229,8 @@ async function githubRequest(operation, request) {
   }
 }
 
-function matchesGlob(value, pattern) {
+function matchesGlob(chars, tokens) {
   // Match only the supported glob operators, without compiling user input as regex.
-  const chars = Array.from(value);
-  const tokens = Array.from(pattern);
   let i = 0;
   let j = 0;
   let star = -1;
@@ -255,11 +253,19 @@ function matchesGlob(value, pattern) {
   return j === tokens.length;
 }
 
-function shouldExclude(filename, patternsStr) {
-  if (!patternsStr) return false;
-  const patterns = patternsStr.split(',').map(p => p.trim()).filter(Boolean);
-  const basename = filename.slice(filename.lastIndexOf('/') + 1);
-  return patterns.some(pattern => matchesGlob(pattern.includes('/') ? filename : basename, pattern));
+function compileExclusions(patternsStr) {
+  const patterns = patternsStr.split(',').map(p => p.trim()).filter(Boolean).map(pattern => ({
+    fullPath: pattern.includes('/'),
+    tokens: Array.from(pattern),
+  }));
+  return filename => {
+    let pathChars, basenameChars;
+    return patterns.some(({ fullPath, tokens }) => matchesGlob(
+      fullPath ? (pathChars ??= Array.from(filename)) :
+        (basenameChars ??= Array.from(filename.slice(filename.lastIndexOf('/') + 1))),
+      tokens
+    ));
+  };
 }
 
 function formatFilename(filename) {
@@ -348,7 +354,7 @@ async function run() {
     const containsConfiguredCredential = text => [apiKey, githubToken]
       .some(secret => secret && text.includes(secret));
 
-    const excludePaths = core.getInput('exclude-paths');
+    const shouldExclude = compileExclusions(core.getInput('exclude-paths'));
     const rawMaxSourceBytes = core.getInput('max-source-bytes');
     const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
     if (rawMaxSourceBytes && (!Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 1 ||
@@ -443,7 +449,7 @@ async function run() {
     const isAuditableFile = file => file.status !== 'removed' &&
       auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase());
     if (maxAuditFiles !== null) {
-      const eligibleCount = files.filter(file => isAuditableFile(file) && !shouldExclude(file.filename, excludePaths)).length;
+      const eligibleCount = files.filter(file => isAuditableFile(file) && !shouldExclude(file.filename)).length;
       // Fail before disclosing source or posting a misleading partial audit.
       if (eligibleCount > maxAuditFiles) {
         throw new Error(`Pull request has ${eligibleCount} eligible files, exceeding max-audit-files (${maxAuditFiles}); no files were audited.`);
@@ -460,7 +466,7 @@ async function run() {
       const displayFilename = formatFilename(file.filename);
       const sensitiveFilename = containsConfiguredCredential(file.filename) ||
         containsConfiguredCredential(displayFilename);
-      if (shouldExclude(file.filename, excludePaths)) {
+      if (shouldExclude(file.filename)) {
         core.info(sensitiveFilename ? 'Skipping excluded file.' : `Skipping excluded file: ${displayFilename}`);
         continue;
       }

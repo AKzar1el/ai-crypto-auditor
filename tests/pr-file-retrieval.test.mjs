@@ -691,6 +691,18 @@ test('exclusion globs match whole paths or basenames without interpreting regex 
   }
 });
 
+test('exclusion matching preserves Unicode code points and the eligible-file limit', async () => {
+  const excluded = ['nested/Vault\u{1f512}.sol', 'vendor/nested/Token.sol', 'nested/Exact.sol'];
+  const audited = ['nested/VaultAB.sol', 'other/vendor/Token.sol', 'nested/exact.sol'];
+  const { calls } = await runAction(
+    [...excluded, ...audited].map(filename => ({ filename, status: 'modified' })),
+    ' , Vault?.sol, vendor/*, Exact.sol, , ', { maxAuditFiles: '3' }
+  );
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.comments.length, audited.length);
+  assert.ok(calls.info.includes('Audit coverage: 3 reported, 0 failed, 3 skipped, 6 changed files.'));
+});
+
 test('audits files beyond the first page of a large pull request', async () => {
   const files = Array.from({ length: 100 }, (_, i) => ({
     filename: `docs/file-${i}.md`, status: 'modified',
