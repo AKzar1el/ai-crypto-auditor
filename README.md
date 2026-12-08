@@ -24,7 +24,7 @@ When a Pull Request is opened or updated, this Action scans the changed files an
 
 If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
 
-Non-PR events without a pull request payload are skipped without requiring credentials. The `pull_request` and `pull_request_target` events fail if their pull request payload is missing. Events with an invalid PR number or missing or malformed head/base commit SHAs also fail before credentials are read or API clients are initialized.
+Only `pull_request` and `pull_request_target` events trigger an audit. Other events (including pull request reviews and review comments) are skipped without reading credentials or contacting APIs, even if they contain a pull request payload. Supported events fail if their pull request payload is missing, or if the PR number or head/base commit SHAs are invalid, before credentials are read or API clients are initialized.
 
 An empty GitHub token input fails before provider credentials are read or any API client is initialized.
 

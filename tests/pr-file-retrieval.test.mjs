@@ -20,13 +20,33 @@ test('non-PR events skip without reading credentials or initializing a GitHub cl
     setFailed: message => failures.push(message),
   };
   const github = {
-    context: { payload: {} },
+    context: { eventName: 'push', payload: {} },
     getOctokit() { assert.fail('Non-PR event must not initialize a client'); },
   };
   await action.runInNewContext({ core, github });
   assert.deepEqual(failures, []);
   assert.deepEqual(info, ['This action only runs on pull request events.']);
 });
+
+for (const eventName of ['pull_request_review', 'pull_request_review_comment', 'workflow_dispatch', undefined]) {
+  test(`non-PR event ${eventName} skips even with valid PR metadata`, async () => {
+    const info = [];
+    const failures = [];
+    const core = {
+      getInput() { assert.fail('Non-PR event must not read action inputs'); },
+      setOutput() { assert.fail('Non-PR event must not publish audit coverage'); },
+      info: message => info.push(message),
+      setFailed: message => failures.push(message),
+    };
+    const github = {
+      context: { eventName, payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
+      getOctokit() { assert.fail('Non-PR event must not initialize a client'); },
+    };
+    await action.runInNewContext({ core, github });
+    assert.deepEqual(failures, []);
+    assert.deepEqual(info, ['This action only runs on pull request events.']);
+  });
+}
 
 for (const eventName of ['pull_request', 'pull_request_target']) {
   for (const payload of [{}, { pull_request: null }]) {
@@ -63,7 +83,7 @@ for (const pullRequest of [
       setFailed: message => failures.push(message),
     };
     const github = {
-      context: { payload: { pull_request: pullRequest } },
+      context: { eventName: 'pull_request', payload: { pull_request: pullRequest } },
       getOctokit() { assert.fail('Invalid event must not initialize a client'); },
     };
     await action.runInNewContext({ core, github });
@@ -87,7 +107,7 @@ test('missing GitHub token fails before reading provider credentials or initiali
     setFailed: message => failures.push(message),
   };
   const github = {
-    context: { payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
+    context: { eventName: 'pull_request', payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
     getOctokit() { assert.fail('Missing token must not initialize a GitHub client'); },
   };
   await action.runInNewContext({ core, github });
@@ -105,7 +125,7 @@ test('sanitizes GitHub client initialization failures before any API access', as
     setFailed: message => failures.push(message),
   };
   const github = {
-    context: { payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
+    context: { eventName: 'pull_request', payload: { pull_request: { number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } } },
     getOctokit(token) {
       assert.equal(token, githubToken);
       throw new Error(`Sensitive SDK details: ${githubToken} and ${apiKey}`);
@@ -153,6 +173,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
   const github = {
     context: {
+      eventName: faults.eventName ?? 'pull_request',
       repo: { owner, repo },
       payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
@@ -255,6 +276,13 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   return { calls: recorded, owner, repo, prNumber, headSha, baseSha, code, report };
 }
+
+test('pull_request_target still audits a valid PR snapshot', async () => {
+  const { calls } = await runAction([{ filename: 'contracts/Target.sol', status: 'modified' }], '', { eventName: 'pull_request_target' });
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+});
 
 for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
   test(`rejects invalid source byte limit ${maxSourceBytes} before API access`, async () => {

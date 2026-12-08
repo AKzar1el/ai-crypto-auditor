@@ -261,13 +261,15 @@ function decodeFileContent(data, expectedSha, maxSourceBytes) {
 async function run() {
   try {
     const context = github.context;
-    const eventPr = context.payload?.pull_request;
-    if (eventPr == null) {
-      if (context.eventName === 'pull_request' || context.eventName === 'pull_request_target') {
-        throw new Error('Pull request event is missing its pull request payload.');
-      }
+    // A review or another event can also carry a pull_request payload.
+    // Only the intended event types may trigger source disclosure.
+    if (context.eventName !== 'pull_request' && context.eventName !== 'pull_request_target') {
       core.info("This action only runs on pull request events.");
       return;
+    }
+    const eventPr = context.payload?.pull_request;
+    if (eventPr == null) {
+      throw new Error('Pull request event is missing its pull request payload.');
     }
 
     const prNumber = eventPr.number;
