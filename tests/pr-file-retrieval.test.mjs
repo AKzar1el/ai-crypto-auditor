@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import githubSdk from '@actions/github';
 
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const imports = "import core from '@actions/core';\nimport github from '@actions/github';\nimport { createHash } from 'node:crypto';\n";
@@ -182,7 +183,10 @@ async function runAction(files, excludePaths = '', faults = {}) {
       assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
       assert.ok(!faults.invalidTotalSourceLimit, 'Invalid total source limit must not initialize a client');
       assert.equal(token, inputs['github-token']);
-      const octokit = { rest: {
+      const octokit = { hook: { before(event, callback) {
+        assert.equal(event, 'request');
+        assert.equal(typeof callback, 'function');
+      } }, rest: {
         pulls: { async get(args) {
           calls.snapshots.push(args);
           failGitHub('snapshot', calls.snapshots.length);
@@ -282,6 +286,79 @@ test('pull_request_target still audits a valid PR snapshot', async () => {
   assert.equal(calls.fetch.length, 1);
   assert.equal(calls.comments.length, 1);
   assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+});
+
+test('applies a fresh 60-second timeout to every real SDK request, including pagination', async () => {
+  const headSha = 'a'.repeat(40);
+  const baseSha = 'b'.repeat(40);
+  const code = 'contract Vault {}';
+  const signals = [];
+  const requests = [];
+  const failures = [];
+  const outputs = [];
+  const baseUrl = 'https://api.github.example';
+  const path = '/repos/test-owner/test-repo';
+  const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {
+    status, headers: { 'content-type': 'application/json', ...headers },
+  });
+  const sdkFetch = async (url, options) => {
+    assert.ok(options.signal instanceof AbortSignal, 'SDK fetch must have an abort signal');
+    assert.equal(options.signal, signals.at(-1), 'each SDK fetch must receive its own fresh timeout');
+    const request = new URL(url);
+    assert.equal(request.origin, baseUrl);
+    requests.push(request.pathname);
+    if (request.pathname === `${path}/pulls/42`) {
+      return json({ number: 42, head: { sha: headSha }, base: { sha: baseSha }, changed_files: 2 });
+    }
+    if (request.pathname === `${path}/pulls/42/files`) {
+      if (request.searchParams.get('page') === '2') {
+        return json([{ filename: 'Vault.sol', status: 'modified', sha: gitBlobSha(code) }]);
+      }
+      return json([{ filename: 'README.md', status: 'modified' }], 200, {
+        link: `<${baseUrl}${path}/pulls/42/files?page=2>; rel="next"`,
+      });
+    }
+    if (request.pathname === `${path}/contents/Vault.sol`) {
+      assert.equal(request.searchParams.get('ref'), headSha);
+      return json({ type: 'file', encoding: 'base64', size: Buffer.byteLength(code), content: Buffer.from(code).toString('base64') });
+    }
+    if (request.pathname === `${path}/issues/42/comments`) {
+      assert.equal(options.method, 'POST');
+      return json({ id: 1 }, 201);
+    }
+    assert.fail(`Unexpected SDK request: ${request.pathname}`);
+  };
+  const core = {
+    getInput: name => ({ 'github-token': 'offline-github-token', 'api-key': 'offline-api-key', 'api-provider': 'openai' })[name] || '',
+    info() {}, error: message => failures.push(message), setFailed: message => failures.push(message),
+    setOutput: (name, value) => outputs.push({ name, value }),
+  };
+  const github = {
+    context: { eventName: 'pull_request', repo: { owner: 'test-owner', repo: 'test-repo' },
+      payload: { pull_request: { number: 42, head: { sha: headSha }, base: { sha: baseSha } } } },
+    getOctokit: token => githubSdk.getOctokit(token, { baseUrl, request: { fetch: sdkFetch } }),
+  };
+  const timeout = ms => {
+    assert.equal(ms, 60_000);
+    const signal = AbortSignal.timeout(ms);
+    signals.push(signal);
+    return signal;
+  };
+  let providerCalls = 0;
+  await action.runInNewContext({ core, github, Buffer, createHash, AbortSignal: { timeout },
+    fetch: async (_url, options) => {
+      providerCalls++;
+      assert.equal(options.signal, signals.at(-1));
+      return { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] }) };
+    },
+  });
+  assert.deepEqual(failures, []);
+  assert.equal(requests.filter(p => p.endsWith('/files')).length, 2);
+  assert.equal(providerCalls, 1);
+  assert.equal(requests.length, 9);
+  assert.equal(signals.length, requests.length + providerCalls);
+  assert.equal(new Set(signals).size, signals.length);
+  assert.equal(JSON.parse(outputs[0].value).reportedFiles, 1);
 });
 
 for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {

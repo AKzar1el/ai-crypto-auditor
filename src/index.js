@@ -329,7 +329,14 @@ async function run() {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
     }
 
-    const octokit = await githubRequest('client initialization', () => github.getOctokit(githubToken));
+    const octokit = await githubRequest('client initialization', () => {
+      const client = github.getOctokit(githubToken);
+      // Pagination creates its own requests; set a fresh deadline at the SDK boundary.
+      client.hook.before('request', options => {
+        options.request = { ...options.request, signal: AbortSignal.timeout(60_000) };
+      });
+      return client;
+    });
     const owner = context.repo.owner;
     const repo = context.repo.repo;
     const pullRequest = { owner, repo, pull_number: prNumber };
