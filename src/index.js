@@ -119,8 +119,9 @@ async function callLlm(auditData, provider, apiKey, model) {
     throw new Error(`${provider} API request failed.`);
   }
 
-  if (!response.ok) {
-    // Provider error bodies can echo credentials or confidential source code.
+  if (response.status !== 200) {
+    // Only HTTP 200 confirms a synchronous response; 202/206 cannot prove completion.
+    // Unexpected response bodies can echo credentials or confidential source code.
     // Cancel unread bodies to release transport resources without delaying later audits.
     void response.body?.cancel().catch(() => {});
     throw new Error(`${provider} API returned HTTP ${response.status}.`);

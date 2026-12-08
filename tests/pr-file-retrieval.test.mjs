@@ -235,7 +235,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const fetch = async (url, options) => {
     calls.fetch.push({ url, options });
     if (calls.fetch.length === 1 && faults.providerFailure) {
-      return new Response(faults.providerFailureBody ?? 'Sensitive provider failure: offline-api-key', { status: 503 });
+      return new Response(faults.providerFailureBody ?? 'Sensitive provider failure: offline-api-key', { status: faults.providerFailureStatus ?? 503 });
     }
     if (calls.fetch.length === 1 && faults.transportFailure) {
       throw new Error('Sensitive request URL: offline-api-key');
@@ -1481,8 +1481,30 @@ for (const [name, faults, diagnostic] of [
   });
 }
 
-for (const rejectCancellation of [false, true]) {
-  test(`cancels HTTP error bodies without exposing them (cancel rejects: ${rejectCancellation})`, async () => {
+for (const [provider, payload] of [
+  ['openai', { choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] }],
+  ['gemini', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Audit report' }] } }] }],
+  ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Audit report' }] }],
+]) {
+  for (const status of [202, 206]) {
+    test(`rejects a completed-looking ${provider} response with HTTP ${status}`, async () => {
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, providerFailure: true, providerFailureStatus: status, providerFailureBody: JSON.stringify(payload) });
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, 1);
+      assert.match(calls.comments[0].body, /Second\.sol/);
+      assert.deepEqual(calls.errors, [`Failed to audit First.sol: ${provider} API returned HTTP ${status}.`]);
+      assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+      const coverage = JSON.parse(calls.outputs[0].value);
+      assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+    });
+  }
+}
+
+for (const [status, rejectCancellation] of [[503, false], [503, true], [206, false], [206, true]]) {
+  test(`cancels unexpected HTTP ${status} bodies without exposing them (cancel rejects: ${rejectCancellation})`, async () => {
     let cancelled = false;
     const providerFailureBody = new ReadableStream({
       start(controller) { controller.enqueue(Buffer.from('Sensitive response: offline-api-key')); },
@@ -1494,12 +1516,12 @@ for (const rejectCancellation of [false, true]) {
     const { calls } = await runAction([
       { filename: 'First.sol', status: 'modified' },
       { filename: 'Second.sol', status: 'modified' },
-    ], '', { providerFailure: true, providerFailureBody });
+    ], '', { providerFailure: true, providerFailureStatus: status, providerFailureBody });
     assert.equal(cancelled, true);
     assert.equal(calls.fetch.length, 2);
     assert.equal(calls.comments.length, 1);
     assert.match(calls.comments[0].body, /Second\.sol/);
-    assert.deepEqual(calls.errors, ['Failed to audit First.sol: openai API returned HTTP 503.']);
+    assert.deepEqual(calls.errors, [`Failed to audit First.sol: openai API returned HTTP ${status}.`]);
     assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
     assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /offline-api-key|Sensitive/);
     const coverage = JSON.parse(calls.outputs[0].value);
