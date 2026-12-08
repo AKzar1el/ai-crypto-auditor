@@ -97,40 +97,46 @@ The `audit-coverage` action output is a JSON object with `headSha`, `baseSha`, `
 Give the audit step an `id: audit` to consume the result in later steps. For example, a downstream step can use `if: always() && steps.audit.outputs.audit-coverage != ''` and read the counts with `fromJSON(steps.audit.outputs.audit-coverage).reportedFiles`. Check the output is present before parsing it, and treat missing coverage separately from verified zero coverage.
 
 ## Niche Opportunities
-* **Smart Contract Security**: Scans Solidity (\`.sol\`), Rust/Anchor (\`.rs\`), and Move (\`.move\`) for reentrancy, access control flaws, and math bugs.
-* **Trading Scripts Audit**: Evaluates trading bots (\`.py\`, \`.js\`, \`.ts\`) for risk management bugs, calculation errors, or API misuse.
+* **Smart Contract Security**: Scans Solidity (`.sol`), Rust/Anchor (`.rs`), and Move (`.move`) for reentrancy, access control flaws, and math bugs.
+* **Trading Scripts Audit**: Evaluates trading bots (`.py`, `.js`, `.ts`) for risk management bugs, calculation errors, or API misuse.
 * **Gas & Performance Optimization**: Recommends structural changes to optimize gas consumption on-chain.
 
 ## Setup Instructions
 
-### 1. Add API Key to Secrets
-Obtain a Gemini API key and add it to your GitHub repository secrets as \`GEMINI_API_KEY\`.
+### 1. Configure the provider
+Add your Gemini API key as an Actions repository secret named `GEMINI_API_KEY`. Create an Actions repository variable named `GEMINI_MODEL` containing a bare model ID available to your Gemini account. The example uses these values through the current `api-key` and `model` inputs.
+
+The action sends eligible changed source files to the configured external AI provider. Only enable it for repositories where that disclosure is authorized, and review the provider's data handling policies before sending confidential code.
 
 ### 2. Configure Workflow
-Create a workflow file in your repository at \`.github/workflows/crypto-audit.yml\`:
+Create a workflow file in your repository at `.github/workflows/crypto-audit.yml`:
 
-\`\`\`yaml
+```yaml
 name: AI Crypto Audit
 on:
   pull_request:
-    types: [opened, synchronize]
+    types: [opened, synchronize, reopened]
 
 jobs:
   audit:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
-      issues: write
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
       - name: Run AI Audit
+        id: audit
         uses: AKzar1el/ai-crypto-auditor@main
         with:
-          gemini-api-key: \${{ secrets.GEMINI_API_KEY }}
-\`\`\`
+          api-provider: gemini
+          api-key: ${{ secrets.GEMINI_API_KEY }}
+          model: ${{ vars.GEMINI_MODEL }}
+```
+
+The action retrieves revision-pinned source through the GitHub API, so no checkout step is needed. The example skips fork and Dependabot pull requests because their default token and secret access are restricted. A skipped job is not an audit. Do not switch to `pull_request_target` merely to make secrets available; review [GitHub's security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first.
+
+For production workflows, replace `@main` with a reviewed full commit SHA to pin the action to an immutable revision. Consider configuring `max-audit-files`, `max-source-bytes`, and `max-total-source-bytes` to bound source disclosure and the number of audit requests.
 
 ## Contributing
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
