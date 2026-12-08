@@ -726,7 +726,7 @@ test('audits files beyond the first page of a large pull request', async () => {
   files[0] = { filename: 'contracts/First.sol', status: 'modified' };
   files.push({ filename: 'contracts/Last.sol', status: 'added' });
   const { calls } = await runAction(files);
-  assert.equal(calls.snapshots.length, 7);
+  assert.equal(calls.snapshots.length, 8);
   assert.deepEqual(calls.list.map(({ page, per_page }) => ({ page, per_page })), [
     { page: 1, per_page: 100 }, { page: 2, per_page: 100 },
   ]);
@@ -903,6 +903,23 @@ test('fails if the revision changes during the last comment request', async () =
   assert.deepEqual(calls.outputs, []);
   assert.match(calls.comments[0].body, /Audited head commit: `0123456789abcdef0123456789abcdef01234567`/);
   assert.equal(calls.failures.length, 1);
+  assert.match(calls.failures[0], /revision changed/);
+});
+
+test('stops before another source retrieval when the PR changes during successful publication', async () => {
+  const { calls } = await runAction([
+    { filename: 'contracts/First.sol', status: 'modified' },
+    { filename: 'README.md', status: 'modified' },
+    { filename: 'contracts/Second.sol', status: 'modified' },
+  ], '', {
+    snapshots: [{}, {}, {}, {}, { head: { sha: 'different-head' } }],
+    snapshotFailure: true,
+  });
+  assert.equal(calls.content.length, 1);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.deepEqual(calls.outputs, []);
+  assert.equal(calls.errors.length, 0);
   assert.match(calls.failures[0], /revision changed/);
 });
 

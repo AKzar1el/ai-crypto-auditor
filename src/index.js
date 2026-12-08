@@ -467,6 +467,7 @@ async function run() {
     }
     let failedAudits = 0;
     let reportedAudits = 0;
+    let publishedSinceSnapshot = false;
     
     for (const file of files) {
       if (!isAuditableFile(file)) {
@@ -486,6 +487,12 @@ async function run() {
         continue;
       }
 
+      // Publication may have raced with a PR update. Recheck before another
+      // source retrieval; the final snapshot check covers the last report.
+      if (publishedSinceSnapshot) {
+        await assertCurrentSnapshot();
+        publishedSinceSnapshot = false;
+      }
       core.info(`Auditing ${displayFilename} using ${apiProvider}...`);
 
       let auditData;
@@ -573,6 +580,7 @@ ${auditReport}
         }
 
         reportedAudits++;
+        publishedSinceSnapshot = true;
         core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
         failedAudits++;
