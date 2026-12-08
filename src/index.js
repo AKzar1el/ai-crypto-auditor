@@ -116,6 +116,8 @@ async function callLlm(auditData, provider, apiKey, model) {
 
   if (!response.ok) {
     // Provider error bodies can echo credentials or confidential source code.
+    // Cancel unread bodies to release transport resources without delaying later audits.
+    void response.body?.cancel().catch(() => {});
     throw new Error(`${provider} API returned HTTP ${response.status}.`);
   }
 

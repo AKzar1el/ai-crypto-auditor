@@ -52,7 +52,7 @@ Filenames containing control characters, workflow-command delimiters, or Markdow
 
 Audit instructions are sent separately from the JSON-encoded filename and source text using each provider's system-instruction mechanism. The model is instructed to treat file contents as untrusted data rather than commands. This is a prompt-injection mitigation, not a guarantee of model behavior; review AI-generated findings before relying on them.
 
-Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code.
+Each LLM request has a 60-second timeout and rejects HTTP redirects. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code. HTTP error response bodies are cancelled without being read or delaying subsequent audits.
 
 Successful provider response bodies are limited to 1 MiB of decoded HTTP bytes, including reasoning and metadata. Oversized responses are cancelled before JSON parsing, counted as individual audit failures, and never published as partial reports. Remaining eligible files are still audited.
 

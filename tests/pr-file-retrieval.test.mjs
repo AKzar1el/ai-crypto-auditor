@@ -235,7 +235,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const fetch = async (url, options) => {
     calls.fetch.push({ url, options });
     if (calls.fetch.length === 1 && faults.providerFailure) {
-      return { ok: false, status: 503, text: async () => 'Sensitive provider failure: offline-api-key' };
+      return new Response(faults.providerFailureBody ?? 'Sensitive provider failure: offline-api-key', { status: 503 });
     }
     if (calls.fetch.length === 1 && faults.transportFailure) {
       throw new Error('Sensitive request URL: offline-api-key');
@@ -1478,6 +1478,32 @@ for (const [name, faults, diagnostic] of [
     assert.match(calls.errors[0], diagnostic);
     assert.equal(calls.failures.length, 1);
     assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /offline-api-key|Sensitive/);
+  });
+}
+
+for (const rejectCancellation of [false, true]) {
+  test(`cancels HTTP error bodies without exposing them (cancel rejects: ${rejectCancellation})`, async () => {
+    let cancelled = false;
+    const providerFailureBody = new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from('Sensitive response: offline-api-key')); },
+      cancel() {
+        cancelled = true;
+        if (rejectCancellation) throw new Error('Sensitive cancellation failure: offline-api-key');
+      },
+    });
+    const { calls } = await runAction([
+      { filename: 'First.sol', status: 'modified' },
+      { filename: 'Second.sol', status: 'modified' },
+    ], '', { providerFailure: true, providerFailureBody });
+    assert.equal(cancelled, true);
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Second\.sol/);
+    assert.deepEqual(calls.errors, ['Failed to audit First.sol: openai API returned HTTP 503.']);
+    assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+    assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /offline-api-key|Sensitive/);
+    const coverage = JSON.parse(calls.outputs[0].value);
+    assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
   });
 }
 
