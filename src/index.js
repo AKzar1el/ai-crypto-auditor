@@ -236,6 +236,11 @@ function decodeFileContent(data, expectedSha, maxSourceBytes) {
 
   // GitHub wraps base64 lines; Buffer alone would silently accept malformed input.
   const encoded = data.content.replace(/[\r\n]/g, '');
+  // Reject inconsistent sizes before allocating a decoded buffer, even if the
+  // advertised size is within the configured source limit.
+  if (encoded.length !== Math.ceil(data.size / 3) * 4) {
+    throw new Error('GitHub file content is incomplete or invalid base64.');
+  }
   const bytes = Buffer.from(encoded, 'base64');
   if (bytes.length !== data.size || bytes.toString('base64') !== encoded) {
     throw new Error('GitHub file content is incomplete or invalid base64.');
