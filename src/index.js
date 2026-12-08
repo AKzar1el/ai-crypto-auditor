@@ -19,24 +19,32 @@ class ProviderResponseTooLarge extends Error {}
 async function readProviderJson(response) {
   if (!response.body) throw new Error('Missing response body.');
   const reader = response.body.getReader();
-  const chunks = [];
+  let bytes = new Uint8Array(0);
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      total += value.byteLength;
-      if (total > MAX_PROVIDER_RESPONSE_BYTES) {
+      const required = total + value.byteLength;
+      if (required > MAX_PROVIDER_RESPONSE_BYTES) {
         // Stop consuming the body without waiting for cancellation to settle.
         void reader.cancel().catch(() => {});
         throw new ProviderResponseTooLarge();
       }
-      chunks.push(value);
+      // Grow geometrically, keeping storage bounded independently of chunk count.
+      if (required > bytes.length) {
+        const next = new Uint8Array(Math.min(MAX_PROVIDER_RESPONSE_BYTES,
+          Math.max(required, bytes.length * 2, 4096)));
+        next.set(bytes);
+        bytes = next;
+      }
+      bytes.set(value, total);
+      total = required;
     }
     // Reject malformed UTF-8 rather than publishing JSON with silently replaced bytes.
-    const bytes = Buffer.concat(chunks, total);
-    const text = bytes.toString('utf8');
-    if (!Buffer.from(text, 'utf8').equals(bytes)) {
+    const body = Buffer.from(bytes.subarray(0, total));
+    const text = body.toString('utf8');
+    if (!Buffer.from(text, 'utf8').equals(body)) {
       throw new Error('Invalid response encoding.');
     }
     // Preserve compatibility with an initial UTF-8 BOM.

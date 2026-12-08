@@ -1583,6 +1583,26 @@ test('preserves valid UTF-8 characters split across response chunks', async () =
   assert.ok(calls.comments[0].body.includes(report));
 });
 
+test('reads highly fragmented provider bodies without retaining a chunk list', async () => {
+  const json = JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
+  const bytes = Buffer.from(json.padEnd(16 * 1024, ' '));
+  let offset = 0;
+  const responseBody = new ReadableStream({
+    pull(controller) {
+      if (offset === bytes.length) controller.close();
+      else controller.enqueue(bytes.subarray(offset, ++offset));
+    },
+  });
+  const buffer = {
+    from: Buffer.from,
+    concat() { assert.fail('Provider response must not accumulate a chunk list'); },
+  };
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody, buffer });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Audit report/);
+});
+
 test('preserves UTF-8 BOM compatibility and measures response size in bytes', async () => {
   const json = '\uFEFF' + JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
   const { calls: accepted } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody: json });
