@@ -141,6 +141,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'model': faults.model ?? '',
     'gemini-model': faults.legacyModel ?? '',
     'max-source-bytes': faults.maxSourceBytes ?? '',
+    'max-audit-files': faults.maxAuditFiles ?? '',
   };
   const core = {
     getInput: name => inputs[name] || '',
@@ -156,6 +157,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     },
     getOctokit(token) {
       assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
+      assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
       assert.equal(token, inputs['github-token']);
       const octokit = { rest: {
         pulls: { async get(args) {
@@ -238,7 +240,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, fetch, AbortSignal, createHash });
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -262,6 +264,45 @@ for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254
     assert.deepEqual(calls.outputs, []);
   });
 }
+
+for (const maxAuditFiles of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
+  test(`rejects invalid audit file limit ${maxAuditFiles} before API access`, async () => {
+    const { calls } = await runAction([], '', { maxAuditFiles, invalidFileLimit: true });
+    assert.deepEqual(calls.failures, ['Invalid max-audit-files. Specify a positive whole number of files.']);
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.outputs, []);
+  });
+}
+
+const auditLimitFiles = [
+  { filename: 'contracts/First.SOL', status: 'modified' },
+  { filename: 'scripts/Second.py', status: 'added' },
+  { filename: 'contracts/Removed.sol', status: 'removed' },
+  { filename: 'vendor/Excluded.sol', status: 'modified' },
+  { filename: 'README.md', status: 'modified' },
+];
+
+test('rejects a PR over the audit file limit before retrieving source or publishing comments', async () => {
+  const { calls } = await runAction(auditLimitFiles, 'vendor/*', { maxAuditFiles: '1', fileLimitExceeded: true });
+  assert.equal(calls.snapshots.length, 2);
+  assert.equal(calls.list.length, 1);
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.outputs, []);
+  assert.deepEqual(calls.failures, ['Pull request has 2 eligible files, exceeding max-audit-files (1); no files were audited.']);
+});
+
+test('accepts a PR exactly at the audit file limit, excluding removed, excluded and unsupported files', async () => {
+  const { calls } = await runAction(auditLimitFiles, 'vendor/*', { maxAuditFiles: '2' });
+  assert.deepEqual(calls.content.map(request => request.path), ['contracts/First.SOL', 'scripts/Second.py']);
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 2);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [5, 2, 0, 3]);
+});
 
 test('enforces source byte limit, counts oversized UTF-8 files as failed, and audits later files at the limit', async () => {
   const oversized = '\u00e9'.repeat(20);

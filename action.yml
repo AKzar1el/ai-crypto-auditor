@@ -27,6 +27,10 @@ inputs:
     description: 'Optional positive maximum UTF-8 source bytes per file; oversized files fail without contacting the LLM'
     required: false
     default: ''
+  max-audit-files:
+    description: 'Optional positive maximum eligible files per PR; larger audits fail before source retrieval or LLM requests'
+    required: false
+    default: ''
   gemini-model:
     description: 'Gemini model to use (deprecated: use model instead)'
     required: false

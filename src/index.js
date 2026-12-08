@@ -303,6 +303,12 @@ async function run() {
         String(maxSourceBytes) !== rawMaxSourceBytes)) {
       throw new Error('Invalid max-source-bytes. Specify a positive whole number of bytes.');
     }
+    const rawMaxAuditFiles = core.getInput('max-audit-files');
+    const maxAuditFiles = rawMaxAuditFiles ? Number(rawMaxAuditFiles) : null;
+    if (rawMaxAuditFiles && (!Number.isSafeInteger(maxAuditFiles) || maxAuditFiles < 1 ||
+        String(maxAuditFiles) !== rawMaxAuditFiles)) {
+      throw new Error('Invalid max-audit-files. Specify a positive whole number of files.');
+    }
     
     // Support backwards compatibility for gemini-model
     const model = core.getInput('model') || core.getInput('gemini-model');
@@ -369,12 +375,20 @@ async function run() {
     };
 
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
+    const isAuditableFile = file => file.status !== 'removed' &&
+      auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase());
+    if (maxAuditFiles !== null) {
+      const eligibleCount = files.filter(file => isAuditableFile(file) && !shouldExclude(file.filename, excludePaths)).length;
+      // Fail before disclosing source or posting a misleading partial audit.
+      if (eligibleCount > maxAuditFiles) {
+        throw new Error(`Pull request has ${eligibleCount} eligible files, exceeding max-audit-files (${maxAuditFiles}); no files were audited.`);
+      }
+    }
     let failedAudits = 0;
     let reportedAudits = 0;
     
     for (const file of files) {
-      const ext = file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase();
-      if (!auditableExtensions.includes(ext) || file.status === 'removed') {
+      if (!isAuditableFile(file)) {
         continue;
       }
 
