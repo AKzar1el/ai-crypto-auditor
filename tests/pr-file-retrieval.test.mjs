@@ -1516,6 +1516,41 @@ test('accepts a complete provider response exactly at the body limit', async () 
   assert.match(calls.comments[0].body, /Audit report/);
 });
 
+test('rejects invalid UTF-8 in otherwise valid provider JSON and continues auditing', async () => {
+  const responseBody = Buffer.concat([
+    Buffer.from('{"choices":[{"finish_reason":"stop","message":{"content":"Audit '),
+    Buffer.from([0xc3, 0x28]),
+    Buffer.from(' confidential report"}}]}'),
+  ]);
+  const { calls } = await runAction([
+    { filename: 'First.sol', status: 'modified' },
+    { filename: 'Second.sol', status: 'modified' },
+  ], '', { responseBody });
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Second\.sol/);
+  assert.deepEqual(calls.errors, ['Failed to audit First.sol: openai API returned an unreadable JSON response.']);
+  assert.equal(calls.failures.length, 1);
+  assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /confidential report/);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+});
+
+test('preserves valid UTF-8 characters split across response chunks', async () => {
+  const report = 'Audit \u00e9 \uFFFD \u{1F512}';
+  const bytes = Buffer.from(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: report } }] }));
+  const responseBody = new ReadableStream({
+    start(controller) {
+      for (let i = 0; i < bytes.length; i++) controller.enqueue(bytes.subarray(i, i + 1));
+      controller.close();
+    },
+  });
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.ok(calls.comments[0].body.includes(report));
+});
+
 test('preserves UTF-8 BOM compatibility and measures response size in bytes', async () => {
   const json = '\uFEFF' + JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Audit report' } }] });
   const { calls: accepted } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', { responseBody: json });

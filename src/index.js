@@ -33,8 +33,13 @@ async function readProviderJson(response) {
       }
       chunks.push(value);
     }
-    // Match Fetch's JSON decoding behavior, including stripping an initial UTF-8 BOM.
-    const text = Buffer.concat(chunks, total).toString('utf8');
+    // Reject malformed UTF-8 rather than publishing JSON with silently replaced bytes.
+    const bytes = Buffer.concat(chunks, total);
+    const text = bytes.toString('utf8');
+    if (!Buffer.from(text, 'utf8').equals(bytes)) {
+      throw new Error('Invalid response encoding.');
+    }
+    // Preserve compatibility with an initial UTF-8 BOM.
     return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } finally {
     reader.releaseLock();
