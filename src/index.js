@@ -16,6 +16,15 @@ Format your response in professional Markdown. Use clear headings for vulnerabil
 const MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
 class ProviderResponseTooLarge extends Error {}
 
+const DEFAULT_MODELS = {
+  gemini: 'gemini-1.5-pro',
+  openai: 'gpt-4o',
+  anthropic: 'claude-3-5-sonnet-latest',
+  deepseek: 'deepseek-chat',
+  groq: 'llama3-70b-8192',
+  openrouter: 'meta-llama/llama-3.1-70b-instruct',
+};
+
 async function readProviderJson(response) {
   if (!response.body) throw new Error('Missing response body.');
   const reader = response.body.getReader();
@@ -54,23 +63,21 @@ async function callLlm(auditData, provider, apiKey, model) {
   let headers = { "Content-Type": "application/json" };
   let body = {};
 
-  const cleanProvider = provider.toLowerCase().trim();
+  const cleanProvider = provider;
 
   if (cleanProvider === "gemini") {
-    const targetModel = model || "gemini-1.5-pro";
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     headers["x-goog-api-key"] = apiKey;
     body = {
       systemInstruction: { parts: [{ text: AUDIT_INSTRUCTIONS }] },
       contents: [{ role: "user", parts: [{ text: auditData }] }]
     };
   } else if (cleanProvider === "anthropic") {
-    const targetModel = model || "claude-3-5-sonnet-latest";
     url = "https://api.anthropic.com/v1/messages";
     headers["x-api-key"] = apiKey;
     headers["anthropic-version"] = "2023-06-01";
     body = {
-      model: targetModel,
+      model,
       max_tokens: 4096,
       system: AUDIT_INSTRUCTIONS,
       messages: [{ role: "user", content: auditData }]
@@ -78,26 +85,18 @@ async function callLlm(auditData, provider, apiKey, model) {
   } else {
     // OpenAI, DeepSeek, OpenRouter, Groq
     let baseUrl = "https://api.openai.com/v1";
-    let targetModel = model;
-
     if (cleanProvider === "deepseek") {
       baseUrl = "https://api.deepseek.com/v1";
-      targetModel = model || "deepseek-chat";
     } else if (cleanProvider === "openrouter") {
       baseUrl = "https://openrouter.ai/api/v1";
-      targetModel = model || "meta-llama/llama-3.1-70b-instruct";
     } else if (cleanProvider === "groq") {
       baseUrl = "https://api.groq.com/openai/v1";
-      targetModel = model || "llama3-70b-8192";
-    } else {
-      // Default OpenAI
-      targetModel = model || "gpt-4o";
     }
 
     url = `${baseUrl}/chat/completions`;
     headers["Authorization"] = `Bearer ${apiKey}`;
     body = {
-      model: targetModel,
+      model,
       messages: [
         { role: "system", content: AUDIT_INSTRUCTIONS },
         { role: "user", content: auditData }
@@ -406,7 +405,7 @@ async function run() {
     }
     const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
     // Fail closed rather than sending source code and credentials to a different provider.
-    if (!['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter'].includes(apiProvider)) {
+    if (!Object.hasOwn(DEFAULT_MODELS, apiProvider)) {
       throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
     }
     
@@ -451,18 +450,18 @@ async function run() {
       throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
     }
     
-    // Support backwards compatibility for gemini-model
-    const model = core.getInput('model') || core.getInput('gemini-model');
+    // Resolve the exact model to be transmitted, including legacy input and defaults.
+    const model = core.getInput('model') || core.getInput('gemini-model') || DEFAULT_MODELS[apiProvider];
     // Model IDs are transmitted in provider URLs or request bodies, never as secrets.
-    if (model && containsConfiguredCredential(model)) {
+    if (containsConfiguredCredential(model)) {
       throw new Error('Model input contained a configured credential.');
     }
     // Reject malformed identifiers before retrieving or disclosing any source.
-    if (model && (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model))) {
+    if (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model)) {
       throw new Error('Invalid model input. Specify a well-formed model identifier without whitespace or control characters.');
     }
     // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
-    if (apiProvider === 'gemini' && model && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
+    if (apiProvider === 'gemini' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
     }
 

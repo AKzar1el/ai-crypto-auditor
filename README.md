@@ -64,7 +64,7 @@ The effective provider key must differ from the GitHub token and, for non-Gemini
 
 The GitHub token and effective provider API key must each be a single printable ASCII token (no embedded whitespace, control characters, or non-ASCII characters). Malformed active credentials fail before API access, without exposing their values. An unused legacy Gemini key is not subject to authentication-token validation but remains protected from disclosure.
 
-For all providers, the effective `model` (or legacy `gemini-model`) input must not contain the exact configured API key, GitHub token, or any supplied legacy Gemini key, even when that key is not used for authentication. The action rejects such configuration before contacting GitHub or the provider, without exposing the credential in diagnostics.
+For all providers, the effective model identifier (from `model`, legacy `gemini-model`, or the provider's built-in default) must not contain the exact configured API key, GitHub token, or any supplied legacy Gemini key, even when that key is not used for authentication. The action rejects such configuration before contacting GitHub or the provider, without exposing the credential in diagnostics.
 
 A nonempty effective model identifier must also contain well-formed Unicode without embedded whitespace, control characters, or bidirectional formatting controls. Invalid identifiers fail before API access. Provider-specific punctuation (such as the slash and colon in OpenRouter model IDs) remains supported; Gemini still requires a bare model ID.
 

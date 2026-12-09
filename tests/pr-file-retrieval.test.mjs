@@ -155,7 +155,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     }
   };
   const inputs = {
-    'github-token': 'offline-github-token',
+    'github-token': faults.githubToken ?? 'offline-github-token',
     'api-key': faults.apiKey ?? 'offline-api-key',
     'gemini-api-key': faults.legacyApiKey ?? '',
     'api-provider': faults.provider ?? 'openai',
@@ -1967,6 +1967,40 @@ test('rejects credentials in the effective legacy model input', async () => {
   assert.equal(calls.fetch.length, 0);
   assert.deepEqual(calls.failures, ['Model input contained a configured credential.']);
 });
+
+for (const [provider, defaultModel] of [
+  ['gemini', 'gemini-1.5-pro'],
+  ['openai', 'gpt-4o'],
+  ['anthropic', 'claude-3-5-sonnet-latest'],
+  ['deepseek', 'deepseek-chat'],
+  ['groq', 'llama3-70b-8192'],
+  ['openrouter', 'meta-llama/llama-3.1-70b-instruct'],
+]) {
+  test(`preserves the configured default model for ${provider}`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', { provider });
+    assert.equal(calls.fetch.length, 1);
+    const request = calls.fetch[0];
+    if (provider === 'gemini') {
+      assert.equal(new URL(request.url).pathname, `/v1beta/models/${defaultModel}:generateContent`);
+    } else {
+      assert.equal(JSON.parse(request.options.body).model, defaultModel);
+    }
+    assert.equal(calls.comments.length, 1);
+  });
+
+  for (const [label, field] of [['provider key', 'apiKey'], ['GitHub token', 'githubToken'], ['legacy Gemini key', 'legacyApiKey']]) {
+    test(`rejects a ${label} matching the implicit ${provider} model before API access`, async () => {
+      const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+        provider, [field]: defaultModel, invalidModel: true,
+      });
+      assert.deepEqual(calls.failures, ['Model input contained a configured credential.']);
+      for (const key of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs']) {
+        assert.equal(calls[key].length, 0, key);
+      }
+      assert.ok([...calls.info, ...calls.errors, ...calls.failures].every(message => !message.includes(defaultModel)));
+    });
+  }
+}
 
 for (const [name, faults] of [
   ['retrieval failure', { contentPath: 'contracts/First.sol' }],
