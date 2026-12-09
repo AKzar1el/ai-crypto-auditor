@@ -2239,6 +2239,38 @@ for (const [provider, responseFor] of [
   }
 }
 
+for (const [provider, responseFor] of [
+  ['openai', content => ({ choices: [{ finish_reason: 'stop', message: { content } }] })],
+  ['gemini', text => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] })],
+  ['anthropic', text => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })],
+]) {
+  for (const [label, invalid] of [['NUL', '\x00'], ['escape', '\x1b'], ['DEL', '\x7f'], ['C1', '\x9b']]) {
+    test(`${provider} rejects ${label} control characters in reports and continues auditing`, async () => {
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride: responseFor('Confidential ' + invalid + ' report') });
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, 1);
+      assert.match(calls.comments[0].body, /Second\.sol/);
+      assert.deepEqual(calls.errors, [`Failed to audit First.sol: ${provider} API returned invalid control characters in audit content.`]);
+      assert.equal(calls.failures.length, 1);
+      assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Confidential/);
+      const coverage = JSON.parse(calls.outputs[0].value);
+      assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+    });
+  }
+  test(`${provider} preserves ordinary Markdown whitespace in audit content`, async () => {
+    const report = '## LOW\r\n\tExample\nAudit \u00e9 \u{1F512}';
+    const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+      provider, responseOverride: responseFor(report),
+    });
+    assert.deepEqual(calls.failures, []);
+    assert.equal(calls.comments.length, 1);
+    assert.ok(calls.comments[0].body.includes(report));
+  });
+}
+
 test('preserves a well-formed supplementary Unicode character in a filename', async () => {
   const filename = 'contracts/Vault\u{1F512}.sol';
   const { calls } = await runAction([{ filename, status: 'modified' }]);
