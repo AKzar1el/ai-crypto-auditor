@@ -202,7 +202,11 @@ async function runAction(files, excludePaths = '', faults = {}) {
           failGitHub('listing', calls.list.length);
           const page = args.page || 1;
           const pageSize = args.per_page || 30;
-          return { data: files.slice((page - 1) * pageSize, page * pageSize) };
+          const index = calls.list.length - 1;
+          const status = Object.hasOwn(faults.listStatuses ?? [], index) ? faults.listStatuses[index] : 200;
+          const data = Object.hasOwn(faults.listPageOverrides ?? [], index) ? faults.listPageOverrides[index] :
+            'listOverride' in faults ? faults.listOverride : files.slice((page - 1) * pageSize, page * pageSize);
+          return { status, data };
         } },
         repos: { async getContent(args) {
           calls.content.push(args);
@@ -221,16 +225,6 @@ async function runAction(files, excludePaths = '', faults = {}) {
           return { status: 201, data: { id: calls.comments.length } };
         } },
       } };
-      octokit.paginate = async (method, args) => {
-        assert.equal(method, octokit.rest.pulls.listFiles);
-        const allFiles = [];
-        const pageSize = args.per_page || 30;
-        for (let page = 1; page <= Math.ceil(files.length / pageSize) || page === 1; page++) {
-          const { data } = await method({ ...args, page });
-          allFiles.push(...data);
-        }
-        return 'listOverride' in faults ? faults.listOverride : allFiles;
-      };
       return octokit;
     },
   };
@@ -315,14 +309,17 @@ test('applies a fresh 60-second timeout to every real SDK request, including pag
     assert.equal(request.origin, baseUrl);
     requests.push(request.pathname);
     if (request.pathname === `${path}/pulls/42`) {
-      return json({ number: 42, head: { sha: headSha }, base: { sha: baseSha }, changed_files: 2 });
+      return json({ number: 42, head: { sha: headSha }, base: { sha: baseSha }, changed_files: 101 });
     }
     if (request.pathname === `${path}/pulls/42/files`) {
       if (request.searchParams.get('page') === '2') {
         return json([{ filename: 'Vault.sol', status: 'modified', sha: gitBlobSha(code) }]);
       }
-      return json([{ filename: 'README.md', status: 'modified' }], 200, {
-        link: `<${baseUrl}${path}/pulls/42/files?page=2>; rel="next"`,
+      assert.equal(request.searchParams.get('page'), '1');
+      assert.equal(request.searchParams.get('per_page'), '100');
+      // The next page is computed from the verified count, not the Link header.
+      return json(Array.from({ length: 100 }, (_, i) => ({ filename: `docs/File-${i}.md`, status: 'modified' })), 200, {
+        link: `<${baseUrl}${path}/pulls/42/files?page=999>; rel="next"`,
       });
     }
     if (request.pathname === `${path}/contents/Vault.sol`) {
@@ -753,6 +750,47 @@ test('accepts a complete changed-file list at GitHub\'s 3,000-file limit', async
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.equal(coverage.changedFiles, 3000);
   assert.equal(coverage.skippedFiles, 3000);
+});
+
+for (const [status, suffix] of [[202, ' (HTTP 202)'], [206, ' (HTTP 206)'], ['200', ''], [undefined, '']]) {
+  test(`rejects an unconfirmed second changed-file page (${status}) before any audit`, async () => {
+    const files = Array.from({ length: 101 }, (_, i) => ({
+      filename: `contracts/File-${i}.sol`, status: 'modified',
+    }));
+    const { calls } = await runAction(files, '', { listStatuses: [200, status], snapshotFailure: true });
+    assert.equal(calls.list.length, 2);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
+    assert.deepEqual(calls.failures, [`GitHub changed-file listing failed${suffix}.`]);
+  });
+}
+
+test('rejects a short first changed-file page without requesting further pages', async () => {
+  const files = Array.from({ length: 101 }, (_, i) => ({
+    filename: `contracts/File-${i}.sol`, status: 'modified',
+  }));
+  const { calls } = await runAction(files, '', { listPageOverrides: [files.slice(0, 99)], snapshotFailure: true });
+  assert.equal(calls.list.length, 1);
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.outputs, []);
+  assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
+});
+
+test('rejects an oversized final changed-file page before any source retrieval', async () => {
+  const files = Array.from({ length: 101 }, (_, i) => ({
+    filename: `contracts/File-${i}.sol`, status: 'modified',
+  }));
+  const { calls } = await runAction(files, '', { listPageOverrides: [, files.slice(99)], snapshotFailure: true });
+  assert.equal(calls.list.length, 2);
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.outputs, []);
+  assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
 });
 
 for (const [name, snapshots, expectedLists, diagnostic] of [

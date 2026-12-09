@@ -401,7 +401,7 @@ async function run() {
 
     const octokit = await githubRequest('client initialization', () => {
       const client = github.getOctokit(githubToken);
-      // Pagination creates its own requests; set a fresh deadline at the SDK boundary.
+      // Set a fresh deadline for every request, including each changed-file page.
       client.hook.before('request', options => {
         options.request = { ...options.request, signal: AbortSignal.timeout(60_000) };
       });
@@ -432,10 +432,21 @@ async function run() {
     if (expectedFileCount > 3000) {
       throw new Error('Pull request exceeds GitHub\'s 3,000-file listing limit; split it into smaller pull requests for a complete audit.');
     }
-    const files = await githubRequest('changed-file listing', () => octokit.paginate(octokit.rest.pulls.listFiles, {
-      ...pullRequest,
-      per_page: 100
-    }));
+    const files = [];
+    const pageSize = 100;
+    // Bound pagination by the verified count rather than trusting response Link headers.
+    // Even an empty listing needs one confirmed HTTP 200 response.
+    const pageCount = Math.max(1, Math.ceil(expectedFileCount / pageSize));
+    for (let page = 1; page <= pageCount; page++) {
+      const { data } = await githubRequest('changed-file listing', () => octokit.rest.pulls.listFiles({
+        ...pullRequest, per_page: pageSize, page
+      }), 200);
+      const expectedPageSize = Math.min(pageSize, expectedFileCount - (page - 1) * pageSize);
+      if (!Array.isArray(data) || data.length !== expectedPageSize) {
+        throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+      }
+      files.push(...data);
+    }
     const finalFileCount = await checkSnapshot();
     if (!Array.isArray(files) || expectedFileCount !== finalFileCount || files.length !== expectedFileCount) {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
