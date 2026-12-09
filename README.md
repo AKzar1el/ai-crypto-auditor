@@ -62,7 +62,7 @@ The deprecated `gemini-api-key` input is used for authentication only when `api-
 
 The effective provider key must differ from the GitHub token and, for non-Gemini providers, from any supplied legacy Gemini key. Accidental cross-service credential reuse fails before API access, without revealing the credential. Gemini may use identical modern and legacy Gemini keys.
 
-The GitHub token and effective provider API key must each be a single printable ASCII token (no embedded whitespace, control characters, or non-ASCII characters). Malformed active credentials fail before API access, without exposing their values. An unused legacy Gemini key is not subject to authentication-token validation but remains protected from disclosure.
+The GitHub token and effective provider API key must each be a single printable ASCII token (no leading, trailing, or embedded whitespace, control characters, or non-ASCII characters). Active credentials are validated without trimming; whitespace-only inputs are invalid, not empty. Malformed active credentials fail before API access, without exposing their values. An unused legacy Gemini key is not subject to authentication-token validation but its trimmed value remains protected from disclosure and cross-service reuse.
 
 For all providers, the effective model identifier (from `model`, legacy `gemini-model`, or the provider's built-in default) must not contain the exact configured API key, GitHub token, or any supplied legacy Gemini key, even when that key is not used for authentication. The action rejects such configuration before contacting GitHub or the provider, without exposing the credential in diagnostics.
 

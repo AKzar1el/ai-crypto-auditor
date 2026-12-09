@@ -395,7 +395,8 @@ async function run() {
       throw new Error('Pull request event has invalid revision metadata.');
     }
 
-    const githubToken = core.getInput('github-token');
+    // The Actions SDK trims input by default; validate the original credential instead.
+    const githubToken = core.getInput('github-token', { trimWhitespace: false });
     if (!githubToken) {
       throw new Error('Missing GitHub token input.');
     }
@@ -410,9 +411,10 @@ async function run() {
     }
     
     // The deprecated key is Gemini-specific; never forward it to another provider.
-    const modernApiKey = core.getInput('api-key');
-    const legacyApiKey = (modernApiKey || apiProvider === 'gemini') ? core.getInput('gemini-api-key') : '';
-    const apiKey = modernApiKey || (apiProvider === 'gemini' ? legacyApiKey : '');
+    const modernApiKey = core.getInput('api-key', { trimWhitespace: false });
+    const rawLegacyApiKey = (modernApiKey || apiProvider === 'gemini')
+      ? core.getInput('gemini-api-key', { trimWhitespace: false }) : '';
+    const apiKey = modernApiKey || (apiProvider === 'gemini' ? rawLegacyApiKey : '');
     if (!apiKey) {
       throw new Error("Missing API Key input.");
     }
@@ -423,6 +425,8 @@ async function run() {
     if (apiKey === githubToken) {
       throw new Error('Provider API key must not match the GitHub token.');
     }
+    // Preserve protection for an inactive legacy key even when its input is padded.
+    const legacyApiKey = rawLegacyApiKey.trim();
     if (apiProvider !== 'gemini' && apiKey === legacyApiKey) {
       throw new Error('Non-Gemini provider API key must not match the legacy Gemini key.');
     }

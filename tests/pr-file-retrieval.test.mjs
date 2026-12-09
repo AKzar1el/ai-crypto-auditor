@@ -379,6 +379,10 @@ for (const [label, malformed] of [
   ['NUL', 'offline\0bad-key'],
   ['DEL', 'offline\x7fbad-key'],
   ['non-ASCII', 'offline\u00e9bad-key'],
+  ['leading space', ' offline-key'],
+  ['trailing line break', 'offline-key\r\n'],
+  ['boundary Unicode whitespace', '\u00a0offline-key\u00a0'],
+  ['whitespace only', ' \t\r\n'],
 ]) {
   for (const [kind, overrides, expected] of [
     ['GitHub token', { 'github-token': malformed }, 'Invalid GitHub token input. Use a single printable ASCII token.'],
@@ -392,7 +396,9 @@ for (const [label, malformed] of [
       let providerRequests = 0;
       const inputs = { 'github-token': 'offline-github-token', 'api-key': 'offline-api-key',
         'api-provider': 'openai', ...overrides };
-      const core = { getInput: name => inputs[name] || '', setFailed: message => failures.push(message) };
+      // Mirror @actions/core.getInput: whitespace is trimmed unless explicitly disabled.
+      const core = { getInput: (name, options) => options?.trimWhitespace === false
+        ? inputs[name] || '' : (inputs[name] || '').trim(), setFailed: message => failures.push(message) };
       const github = {
         context: { eventName: 'pull_request', payload: { pull_request: {
           number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) },
@@ -413,6 +419,36 @@ test('does not validate an inactive legacy Gemini key as an authentication token
   });
   assert.equal(calls.fetch[0].options.headers.Authorization, 'Bearer offline-api-key');
   assert.equal(calls.comments.length, 1);
+});
+
+test('rejects whitespace-only modern Gemini input instead of falling back to a legacy key', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'gemini', apiKey: ' \t', legacyApiKey: 'offline-legacy-gemini-key', invalidCredentials: true,
+  });
+  assert.deepEqual(calls.failures, ['Invalid provider API key input. Use a single printable ASCII token.']);
+  assert.deepEqual(calls.snapshots, []);
+  assert.deepEqual(calls.fetch, []);
+});
+
+test('retains cross-service collision protection for padded inactive legacy keys', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'openai', legacyApiKey: ' offline-api-key\r\n', invalidCredentials: true,
+  });
+  assert.deepEqual(calls.failures, ['Non-Gemini provider API key must not match the legacy Gemini key.']);
+  assert.deepEqual(calls.snapshots, []);
+  assert.deepEqual(calls.fetch, []);
+});
+
+test('protects the trimmed value of a padded inactive legacy key in filenames', async () => {
+  const { calls } = await runAction([
+    { filename: 'offline-legacy-gemini-key.sol', status: 'modified' },
+    { filename: 'Vault.sol', status: 'modified' },
+  ], '', { legacyApiKey: ' offline-legacy-gemini-key\r\n', credentialFilename: true });
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.deepEqual(calls.errors, ['Filename contained a configured credential; file was not audited.']);
+  assert.ok([...calls.info, ...calls.errors, ...calls.failures, calls.comments[0].body]
+    .every(message => !message.includes('offline-legacy-gemini-key')));
 });
 
 test('applies a fresh 60-second timeout and rejects redirects on every real SDK request, including pagination', async () => {
