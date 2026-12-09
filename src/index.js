@@ -433,6 +433,8 @@ async function run() {
       throw new Error('Pull request exceeds GitHub\'s 3,000-file listing limit; split it into smaller pull requests for a complete audit.');
     }
     const files = [];
+    const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
+    const seenFilenames = new Set();
     const pageSize = 100;
     // Bound pagination by the verified count rather than trusting response Link headers.
     // Even an empty listing needs one confirmed HTTP 200 response.
@@ -445,23 +447,21 @@ async function run() {
       if (!Array.isArray(data) || data.length !== expectedPageSize) {
         throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
       }
-      files.push(...data);
+      // Reject malformed entries and duplicates as soon as they appear, including across pages.
+      for (const file of data) {
+        if (typeof file?.filename !== 'string' || !file.filename ||
+            file.filename.includes('\0') ||
+            file.filename.split('/').some(segment => !segment || segment === '.' || segment === '..') ||
+            !validStatuses.has(file.status) || seenFilenames.has(file.filename)) {
+          throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+        }
+        seenFilenames.add(file.filename);
+        files.push(file);
+      }
     }
     const finalFileCount = await checkSnapshot();
     if (!Array.isArray(files) || expectedFileCount !== finalFileCount || files.length !== expectedFileCount) {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
-    }
-    // Validate the entire listing before any source can be retrieved or disclosed.
-    const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
-    const seenFilenames = new Set();
-    for (const file of files) {
-      if (typeof file?.filename !== 'string' || !file.filename ||
-          file.filename.includes('\0') ||
-          file.filename.split('/').some(segment => !segment || segment === '.' || segment === '..') ||
-          !validStatuses.has(file.status) || seenFilenames.has(file.filename)) {
-        throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
-      }
-      seenFilenames.add(file.filename);
     }
 
     const assertCurrentSnapshot = async () => {

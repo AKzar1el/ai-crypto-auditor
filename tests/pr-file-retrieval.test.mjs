@@ -793,6 +793,27 @@ test('rejects an oversized final changed-file page before any source retrieval',
   assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
 });
 
+for (const [label, invalidate, expectedPages] of [
+  ['malformed first-page entry', files => { files[99].status = 'invalid'; }, 1],
+  ['duplicate filename within first page', files => { files[99].filename = files[0].filename; }, 1],
+  ['duplicate filename across pages', files => { files[199].filename = files[0].filename; }, 2],
+]) {
+  test(`stops pagination immediately for ${label}`, async () => {
+    const files = Array.from({ length: 201 }, (_, i) => ({
+      filename: `contracts/File-${i}.sol`, status: 'modified',
+    }));
+    invalidate(files);
+    const { calls } = await runAction(files, '', { snapshotFailure: true });
+    assert.equal(calls.list.length, expectedPages);
+    assert.equal(calls.snapshots.length, 1);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
+    assert.deepEqual(calls.failures, ['GitHub returned an incomplete or inconsistent changed-file list.']);
+  });
+}
+
 for (const [name, snapshots, expectedLists, diagnostic] of [
   ['wrong PR number before pagination', [{ number: 43 }], 0, /pull request number/i],
   ['missing PR number before pagination', [{ number: undefined }], 0, /pull request number/i],
