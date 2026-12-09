@@ -302,7 +302,7 @@ test('pull_request_target still audits a valid PR snapshot', async () => {
   assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
 });
 
-test('applies a fresh 60-second timeout to every real SDK request, including pagination', async () => {
+test('applies a fresh 60-second timeout and rejects redirects on every real SDK request, including pagination', async () => {
   const headSha = 'a'.repeat(40);
   const baseSha = 'b'.repeat(40);
   const code = 'contract Vault {}';
@@ -318,6 +318,7 @@ test('applies a fresh 60-second timeout to every real SDK request, including pag
   const sdkFetch = async (url, options) => {
     assert.ok(options.signal instanceof AbortSignal, 'SDK fetch must have an abort signal');
     assert.equal(options.signal, signals.at(-1), 'each SDK fetch must receive its own fresh timeout');
+    assert.equal(options.redirect, 'error', 'SDK fetch must not follow redirects');
     const request = new URL(url);
     assert.equal(request.origin, baseUrl);
     requests.push(request.pathname);

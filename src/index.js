@@ -447,9 +447,10 @@ async function run() {
 
     const octokit = await githubRequest('client initialization', () => {
       const client = github.getOctokit(githubToken);
-      // Set a fresh deadline for every request, including each changed-file page.
+      // Set a fresh deadline and keep requests on the configured GitHub endpoint.
+      // A redirect could replay a report publication body to another destination.
       client.hook.before('request', options => {
-        options.request = { ...options.request, signal: AbortSignal.timeout(60_000) };
+        options.request = { ...options.request, signal: AbortSignal.timeout(60_000), redirect: 'error' };
       });
       return client;
     });
