@@ -400,6 +400,10 @@ async function run() {
     if (!githubToken) {
       throw new Error('Missing GitHub token input.');
     }
+    // Authentication tokens must be single printable ASCII values, not pasted headers or multiline text.
+    if (/[^\x21-\x7e]/.test(githubToken)) {
+      throw new Error('Invalid GitHub token input. Use a single printable ASCII token.');
+    }
     const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
     // Fail closed rather than sending source code and credentials to a different provider.
     if (!['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter'].includes(apiProvider)) {
@@ -412,6 +416,9 @@ async function run() {
     const apiKey = modernApiKey || (apiProvider === 'gemini' ? legacyApiKey : '');
     if (!apiKey) {
       throw new Error("Missing API Key input.");
+    }
+    if (/[^\x21-\x7e]/.test(apiKey)) {
+      throw new Error('Invalid provider API key input. Use a single printable ASCII token.');
     }
     // Reject accidental cross-service credential reuse before any network access.
     if (apiKey === githubToken) {

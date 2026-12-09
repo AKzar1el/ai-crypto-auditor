@@ -372,6 +372,49 @@ test('allows identical modern and legacy keys for Gemini itself', async () => {
   assert.equal(calls.comments.length, 1);
 });
 
+for (const [label, malformed] of [
+  ['space', 'offline bad-key'],
+  ['tab', 'offline\tbad-key'],
+  ['line break', 'offline\r\nbad-key'],
+  ['NUL', 'offline\0bad-key'],
+  ['DEL', 'offline\x7fbad-key'],
+  ['non-ASCII', 'offline\u00e9bad-key'],
+]) {
+  for (const [kind, overrides, expected] of [
+    ['GitHub token', { 'github-token': malformed }, 'Invalid GitHub token input. Use a single printable ASCII token.'],
+    ['modern provider key', { 'api-key': malformed }, 'Invalid provider API key input. Use a single printable ASCII token.'],
+    ['legacy Gemini fallback', { 'api-key': '', 'gemini-api-key': malformed, 'api-provider': 'gemini' },
+      'Invalid provider API key input. Use a single printable ASCII token.'],
+  ]) {
+    test(`rejects ${label} in ${kind} before API access`, async () => {
+      const failures = [];
+      let clientInitializations = 0;
+      let providerRequests = 0;
+      const inputs = { 'github-token': 'offline-github-token', 'api-key': 'offline-api-key',
+        'api-provider': 'openai', ...overrides };
+      const core = { getInput: name => inputs[name] || '', setFailed: message => failures.push(message) };
+      const github = {
+        context: { eventName: 'pull_request', payload: { pull_request: {
+          number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) },
+        } } },
+        getOctokit() { clientInitializations++; throw new Error('Unexpected GitHub client'); },
+      };
+      await action.runInNewContext({ core, github, fetch() { providerRequests++; } });
+      assert.equal(clientInitializations, 0);
+      assert.equal(providerRequests, 0);
+      assert.deepEqual(failures, [expected]);
+    });
+  }
+}
+
+test('does not validate an inactive legacy Gemini key as an authentication token', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'openai', legacyApiKey: 'unused legacy key',
+  });
+  assert.equal(calls.fetch[0].options.headers.Authorization, 'Bearer offline-api-key');
+  assert.equal(calls.comments.length, 1);
+});
+
 test('applies a fresh 60-second timeout and rejects redirects on every real SDK request, including pagination', async () => {
   const headSha = 'a'.repeat(40);
   const baseSha = 'b'.repeat(40);
