@@ -2265,8 +2265,21 @@ for (const [provider, responseFor] of [
       assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
     });
   }
+  test(`${provider} rejects reports containing only default-ignorable characters and whitespace`, async () => {
+    const { calls } = await runAction([
+      { filename: 'First.sol', status: 'modified' },
+      { filename: 'Second.sol', status: 'modified' },
+    ], '', { provider, responseOverride: responseFor(' \n\u200b\u200c\u200d\u2060\u00ad\ufe0f\t') });
+    assert.equal(calls.fetch.length, 2);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Second\.sol/);
+    assert.deepEqual(calls.errors, [`Failed to audit First.sol: ${provider} API returned no audit content.`]);
+    assert.equal(calls.failures.length, 1);
+    const coverage = JSON.parse(calls.outputs[0].value);
+    assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+  });
   test(`${provider} preserves ordinary Markdown whitespace and multilingual audit content`, async () => {
-    const report = '## LOW\r\n\tExample\nAudit \u00e9 \u{1F512} \u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627';
+    const report = '## LOW\r\n\tExample\nAudit \u00e9 \u{1F512} \u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627 \u{1F469}\u200d\u{1F4BB}';
     const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
       provider, responseOverride: responseFor(report),
     });

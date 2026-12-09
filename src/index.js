@@ -221,6 +221,10 @@ async function callLlm(auditData, provider, apiKey, model) {
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Bidi_Control}]/u.test(report)) {
     throw new Error(`${provider} API returned invalid control characters in audit content.`);
   }
+  // Invisible formatting alone is not an audit; preserve it within actual text.
+  if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(report)) {
+    throw new Error(`${provider} API returned no audit content.`);
+  }
   return report;
 }
 
