@@ -454,8 +454,9 @@ async function run() {
       throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
     }
     
-    // Resolve the exact model to be transmitted, including legacy input and defaults.
-    const model = core.getInput('model') || core.getInput('gemini-model') || DEFAULT_MODELS[apiProvider];
+    // Validate the effective model before SDK trimming can hide whitespace or trigger a fallback.
+    const model = core.getInput('model', { trimWhitespace: false }) ||
+      core.getInput('gemini-model', { trimWhitespace: false }) || DEFAULT_MODELS[apiProvider];
     // Model IDs are transmitted in provider URLs or request bodies, never as secrets.
     if (containsConfiguredCredential(model)) {
       throw new Error('Model input contained a configured credential.');

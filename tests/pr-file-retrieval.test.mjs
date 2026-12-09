@@ -167,7 +167,9 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'max-total-source-bytes': faults.maxTotalSourceBytes ?? '',
   };
   const core = {
-    getInput: name => inputs[name] || '',
+    // Match the Actions SDK's default whitespace trimming.
+    getInput: (name, options) => options?.trimWhitespace === false
+      ? inputs[name] || '' : (inputs[name] || '').trim(),
     info: message => calls.info.push(message),
     error: message => calls.errors.push(message),
     setFailed: message => calls.failures.push(message),
@@ -1944,7 +1946,7 @@ for (const model of ['gemini?key=other', '../files', 'gemini#fragment', 'gemini%
 }
 
 for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
-  for (const model of ['model name', 'model\tname', 'model\n', 'model\u0000name', 'model\u0085name', 'model\u202ename', 'model\ud800']) {
+  for (const model of ['model name', 'model\tname', 'model\n', ' model', '\u00a0model\u00a0', ' \t\r\n', 'model\u0000name', 'model\u0085name', 'model\u202ename', 'model\ud800']) {
     test(`rejects malformed model identifier for ${provider}: ${JSON.stringify(model)}`, async () => {
       const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
         provider, model, invalidModel: true,
@@ -1963,6 +1965,27 @@ for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'op
 test('rejects a malformed effective legacy model before API access', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
     provider: 'openai', legacyModel: 'invalid model', invalidModel: true,
+  });
+  assert.deepEqual(calls.failures, ['Invalid model input. Specify a well-formed model identifier without whitespace or control characters.']);
+  assert.equal(calls.snapshots.length, 0);
+  assert.equal(calls.fetch.length, 0);
+});
+
+for (const legacyModel of [' model', 'model\r\n', ' \t']) {
+  test(`rejects whitespace in the effective legacy model before API access: ${JSON.stringify(legacyModel)}`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+      provider: 'gemini', legacyModel, invalidModel: true,
+    });
+    assert.deepEqual(calls.failures, ['Invalid model input. Specify a well-formed model identifier without whitespace or control characters.']);
+    for (const key of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs']) {
+      assert.equal(calls[key].length, 0, key);
+    }
+  });
+}
+
+test('rejects a whitespace-only modern model rather than falling back to a valid legacy model', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'gemini', model: ' \t', legacyModel: 'gemini-2.5-flash', invalidModel: true,
   });
   assert.deepEqual(calls.failures, ['Invalid model input. Specify a well-formed model identifier without whitespace or control characters.']);
   assert.equal(calls.snapshots.length, 0);
