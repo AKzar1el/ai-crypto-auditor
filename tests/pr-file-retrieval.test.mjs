@@ -1420,14 +1420,14 @@ test('validates canonical base64 without re-encoding decoded source', async () =
   assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
 });
 
-for (const credential of ['offline-api-key', 'offline-github-token']) {
+for (const credential of ['offline-api-key', 'offline-github-token', 'offline-legacy-gemini-key']) {
   test(`blocks a configured credential in source before sending it to the provider (${credential})`, async () => {
     const filename = 'contracts/First.sol';
     const content = `// ${credential}\ncontract First {}`;
     const { calls } = await runAction([
       { filename, status: 'modified', sha: gitBlobSha(content) },
       { filename: 'contracts/Second.sol', status: 'modified' },
-    ], '', { contentOverridePath: filename, contentOverrideData: {
+    ], '', { legacyApiKey: 'offline-legacy-gemini-key', contentOverridePath: filename, contentOverrideData: {
       type: 'file', encoding: 'base64', size: Buffer.byteLength(content), content: Buffer.from(content).toString('base64'),
     } });
     assert.equal(calls.content.length, 2);
@@ -1444,7 +1444,7 @@ for (const credential of ['offline-api-key', 'offline-github-token']) {
     const { calls } = await runAction([
       { filename: `contracts/${credential}.sol`, status: 'modified' },
       { filename: 'contracts/Second.sol', status: 'modified' },
-    ], '', { credentialFilename: true });
+    ], '', { legacyApiKey: 'offline-legacy-gemini-key', credentialFilename: true });
     assert.equal(calls.content.length, 1);
     assert.equal(calls.fetch.length, 1);
     assert.equal(calls.comments.length, 1);
@@ -1458,7 +1458,7 @@ for (const credential of ['offline-api-key', 'offline-github-token']) {
     const { calls } = await runAction([
       { filename: `vendor/${credential}.sol`, status: 'modified' },
       { filename: 'contracts/Second.sol', status: 'modified' },
-    ], 'vendor/*');
+    ], 'vendor/*', { legacyApiKey: 'offline-legacy-gemini-key' });
     assert.equal(calls.content.length, 1);
     assert.equal(calls.fetch.length, 1);
     assert.equal(calls.comments.length, 1);
@@ -1754,8 +1754,8 @@ for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'op
 }
 
 for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'openrouter']) {
-  for (const credential of ['offline-api-key', 'offline-github-token']) {
-    test(`rejects a reflected configured credential in a ${provider} audit response`, async () => {
+  for (const credential of ['offline-api-key', 'offline-github-token', 'offline-legacy-gemini-key']) {
+    test(`rejects a reflected configured credential in a ${provider} audit response (${credential})`, async () => {
       const report = `## LOW\nUnexpected credential: ${credential}`;
       const responseOverride = provider === 'gemini'
         ? { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: report }] } }] }
@@ -1765,7 +1765,7 @@ for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'op
       const { calls } = await runAction([
         { filename: 'contracts/First.sol', status: 'modified' },
         { filename: 'contracts/Second.sol', status: 'modified' },
-      ], '', { provider, responseOverride });
+      ], '', { provider, legacyApiKey: 'offline-legacy-gemini-key', responseOverride });
       assert.equal(calls.fetch.length, 2);
       assert.equal(calls.comments.length, 1);
       assert.match(calls.comments[0].body, /contracts\/Second\.sol/);
@@ -1790,7 +1790,7 @@ for (const [provider, hostname] of [
   test(`routes provider ${JSON.stringify(provider)} only to ${hostname}`, async () => {
     const { calls } = await runAction([
       { filename: 'contracts/Token.sol', status: 'modified' },
-    ], '', { provider });
+    ], '', { provider, legacyApiKey: 'offline-legacy-gemini-key' });
     assert.equal(calls.fetch.length, 1);
     const request = calls.fetch[0];
     const url = new URL(request.url);
@@ -1801,6 +1801,7 @@ for (const [provider, hostname] of [
       : hostname === 'api.anthropic.com' ? 'x-api-key' : 'Authorization';
     assert.equal(request.options.headers[credentialHeader], credentialHeader === 'Authorization'
       ? 'Bearer offline-api-key' : 'offline-api-key');
+    assert.doesNotMatch(JSON.stringify(request), /offline-legacy-gemini-key/);
     assert.equal(calls.comments.length, 1);
   });
 }
@@ -1835,10 +1836,10 @@ for (const model of ['gemini?key=other', '../files', 'gemini#fragment', 'gemini%
 }
 
 for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
-  for (const [credentialType, credential] of [['API key', 'offline-api-key'], ['GitHub token', 'offline-github-token']]) {
+  for (const [credentialType, credential] of [['API key', 'offline-api-key'], ['GitHub token', 'offline-github-token'], ['legacy Gemini key', 'offline-legacy-gemini-key']]) {
     test(`rejects a configured ${credentialType} in the ${provider} model input`, async () => {
       const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
-        provider, model: `model-${credential}`, invalidModel: true,
+        provider, legacyApiKey: 'offline-legacy-gemini-key', model: `model-${credential}`, invalidModel: true,
       });
       assert.equal(calls.snapshots.length, 0);
       assert.equal(calls.list.length, 0);

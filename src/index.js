@@ -407,12 +407,15 @@ async function run() {
     }
     
     // The deprecated key is Gemini-specific; never forward it to another provider.
-    const apiKey = core.getInput('api-key') || (apiProvider === 'gemini' ? core.getInput('gemini-api-key') : '');
+    const modernApiKey = core.getInput('api-key');
+    const legacyApiKey = (modernApiKey || apiProvider === 'gemini') ? core.getInput('gemini-api-key') : '';
+    const apiKey = modernApiKey || (apiProvider === 'gemini' ? legacyApiKey : '');
     if (!apiKey) {
       throw new Error("Missing API Key input.");
     }
-    const containsConfiguredCredential = text => [apiKey, githubToken]
-      .some(secret => secret && text.includes(secret));
+    // Protect the legacy key even when it is not the active authentication key.
+    const configuredCredentials = [apiKey, githubToken, legacyApiKey].filter(Boolean);
+    const containsConfiguredCredential = text => configuredCredentials.some(secret => text.includes(secret));
 
     const shouldExclude = compileExclusions(core.getInput('exclude-paths'));
     const rawMaxSourceBytes = core.getInput('max-source-bytes');
