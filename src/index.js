@@ -457,6 +457,10 @@ async function run() {
     if (model && containsConfiguredCredential(model)) {
       throw new Error('Model input contained a configured credential.');
     }
+    // Reject malformed identifiers before retrieving or disclosing any source.
+    if (model && (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model))) {
+      throw new Error('Invalid model input. Specify a well-formed model identifier without whitespace or control characters.');
+    }
     // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
     if (apiProvider === 'gemini' && model && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');

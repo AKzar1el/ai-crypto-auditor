@@ -1908,6 +1908,41 @@ for (const model of ['gemini?key=other', '../files', 'gemini#fragment', 'gemini%
 }
 
 for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
+  for (const model of ['model name', 'model\tname', 'model\n', 'model\u0000name', 'model\u0085name', 'model\u202ename', 'model\ud800']) {
+    test(`rejects malformed model identifier for ${provider}: ${JSON.stringify(model)}`, async () => {
+      const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+        provider, model, invalidModel: true,
+      });
+      assert.deepEqual(calls.failures, ['Invalid model input. Specify a well-formed model identifier without whitespace or control characters.']);
+      assert.equal(calls.snapshots.length, 0);
+      assert.equal(calls.list.length, 0);
+      assert.equal(calls.content.length, 0);
+      assert.equal(calls.fetch.length, 0);
+      assert.equal(calls.comments.length, 0);
+      assert.equal(calls.outputs.length, 0);
+    });
+  }
+}
+
+test('rejects a malformed effective legacy model before API access', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'openai', legacyModel: 'invalid model', invalidModel: true,
+  });
+  assert.deepEqual(calls.failures, ['Invalid model input. Specify a well-formed model identifier without whitespace or control characters.']);
+  assert.equal(calls.snapshots.length, 0);
+  assert.equal(calls.fetch.length, 0);
+});
+
+test('preserves provider-specific model identifier punctuation and modern input precedence', async () => {
+  const model = 'vendor/model-1.0:free';
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'openrouter', model, legacyModel: 'invalid model',
+  });
+  assert.equal(JSON.parse(calls.fetch[0].options.body).model, model);
+  assert.equal(calls.comments.length, 1);
+});
+
+for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
   for (const [credentialType, credential] of [['API key', 'offline-api-key'], ['GitHub token', 'offline-github-token'], ['legacy Gemini key', 'offline-legacy-gemini-key']]) {
     test(`rejects a configured ${credentialType} in the ${provider} model input`, async () => {
       const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
