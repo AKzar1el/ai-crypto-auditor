@@ -413,6 +413,13 @@ async function run() {
     if (!apiKey) {
       throw new Error("Missing API Key input.");
     }
+    // Reject accidental cross-service credential reuse before any network access.
+    if (apiKey === githubToken) {
+      throw new Error('Provider API key must not match the GitHub token.');
+    }
+    if (apiProvider !== 'gemini' && apiKey === legacyApiKey) {
+      throw new Error('Non-Gemini provider API key must not match the legacy Gemini key.');
+    }
     // Protect the legacy key even when it is not the active authentication key.
     const configuredCredentials = [apiKey, githubToken, legacyApiKey].filter(Boolean);
     const containsConfiguredCredential = text => configuredCredentials.some(secret => text.includes(secret));

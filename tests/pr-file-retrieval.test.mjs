@@ -282,7 +282,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -341,6 +341,35 @@ test('prefers the modern API key when both Gemini key inputs are set', async () 
     provider: 'gemini', legacyApiKey: 'offline-legacy-gemini-key',
   });
   assert.equal(calls.fetch[0].options.headers['x-goog-api-key'], 'offline-api-key');
+});
+
+for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
+  const collisions = [
+    { apiKey: 'offline-github-token', expected: 'Provider API key must not match the GitHub token.' },
+    ...(provider === 'gemini'
+      ? [{ apiKey: '', legacyApiKey: 'offline-github-token', expected: 'Provider API key must not match the GitHub token.' }]
+      : [{ apiKey: 'offline-legacy-gemini-key', legacyApiKey: 'offline-legacy-gemini-key',
+        expected: 'Non-Gemini provider API key must not match the legacy Gemini key.' }]),
+  ];
+  for (const [index, { expected, ...credentials }] of collisions.entries()) {
+    test(`rejects cross-service credential collision ${index + 1} for ${provider} before API access`, async () => {
+      const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+        provider, ...credentials, invalidCredentials: true,
+      });
+      assert.deepEqual(calls.failures, [expected]);
+      for (const stage of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs', 'info', 'errors']) {
+        assert.deepEqual(calls[stage], [], stage);
+      }
+    });
+  }
+}
+
+test('allows identical modern and legacy keys for Gemini itself', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'gemini', legacyApiKey: 'offline-api-key',
+  });
+  assert.equal(calls.fetch[0].options.headers['x-goog-api-key'], 'offline-api-key');
+  assert.equal(calls.comments.length, 1);
 });
 
 test('applies a fresh 60-second timeout and rejects redirects on every real SDK request, including pagination', async () => {
