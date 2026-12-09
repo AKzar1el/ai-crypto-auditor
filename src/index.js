@@ -432,7 +432,9 @@ async function run() {
     if (expectedFileCount > 3000) {
       throw new Error('Pull request exceeds GitHub\'s 3,000-file listing limit; split it into smaller pull requests for a complete audit.');
     }
-    const files = [];
+    const auditCandidates = [];
+    let eligibleCount = 0;
+    const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
     const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
     const seenFilenames = new Set();
     const pageSize = 100;
@@ -456,12 +458,17 @@ async function run() {
           throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
         }
         seenFilenames.add(file.filename);
-        // Keep only the metadata needed for auditing, not the potentially large patch payload.
-        files.push({ filename: file.filename, status: file.status, sha: file.sha });
+        // Validate every entry, but retain only candidates that need an audit or skip log.
+        if (file.status !== 'removed' &&
+            auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase())) {
+          const excluded = shouldExclude(file.filename);
+          auditCandidates.push({ filename: file.filename, sha: file.sha, excluded });
+          if (!excluded) eligibleCount++;
+        }
       }
     }
     const finalFileCount = await checkSnapshot();
-    if (!Array.isArray(files) || expectedFileCount !== finalFileCount || files.length !== expectedFileCount) {
+    if (expectedFileCount !== finalFileCount || seenFilenames.size !== expectedFileCount) {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
     }
 
@@ -471,29 +478,19 @@ async function run() {
       }
     };
 
-    const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
-    const isAuditableFile = file => file.status !== 'removed' &&
-      auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase());
-    if (maxAuditFiles !== null) {
-      const eligibleCount = files.filter(file => isAuditableFile(file) && !shouldExclude(file.filename)).length;
-      // Fail before disclosing source or posting a misleading partial audit.
-      if (eligibleCount > maxAuditFiles) {
-        throw new Error(`Pull request has ${eligibleCount} eligible files, exceeding max-audit-files (${maxAuditFiles}); no files were audited.`);
-      }
+    // Fail before disclosing source or posting a misleading partial audit.
+    if (maxAuditFiles !== null && eligibleCount > maxAuditFiles) {
+      throw new Error(`Pull request has ${eligibleCount} eligible files, exceeding max-audit-files (${maxAuditFiles}); no files were audited.`);
     }
     let failedAudits = 0;
     let reportedAudits = 0;
     let publishedSinceSnapshot = false;
     
-    for (const file of files) {
-      if (!isAuditableFile(file)) {
-        continue;
-      }
-
+    for (const file of auditCandidates) {
       const displayFilename = formatFilename(file.filename);
       const sensitiveFilename = containsConfiguredCredential(file.filename) ||
         containsConfiguredCredential(displayFilename);
-      if (shouldExclude(file.filename)) {
+      if (file.excluded) {
         core.info(sensitiveFilename ? 'Skipping excluded file.' : `Skipping excluded file: ${displayFilename}`);
         continue;
       }
@@ -607,13 +604,13 @@ ${auditReport}
 
     // Detect drift during the last comment request (or an entirely failed audit).
     await assertCurrentSnapshot();
-    const skippedAudits = files.length - reportedAudits - failedAudits;
-    core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${files.length} changed files.`);
+    const skippedAudits = expectedFileCount - reportedAudits - failedAudits;
+    core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${expectedFileCount} changed files.`);
     // Publish one atomic, revision-bound result only after the final snapshot check.
     core.setOutput('audit-coverage', JSON.stringify({
       headSha,
       baseSha,
-      changedFiles: files.length,
+      changedFiles: expectedFileCount,
       reportedFiles: reportedAudits,
       failedFiles: failedAudits,
       skippedFiles: skippedAudits

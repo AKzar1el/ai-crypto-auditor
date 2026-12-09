@@ -736,6 +736,37 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.comments.length, 2);
 });
 
+test('counts and audits only eligible candidates across pages while preserving complete coverage', async () => {
+  const files = Array.from({ length: 100 }, (_, i) => ({
+    filename: `docs/file-${i}.md`, status: 'modified',
+  }));
+  files[0] = { filename: 'contracts/First.SOL', status: 'modified' };
+  files[1] = { filename: 'vendor/First.sol', status: 'added' };
+  files.push(
+    { filename: 'contracts/Removed.sol', status: 'removed' },
+    { filename: 'vendor/Second.sol', status: 'modified' },
+    { filename: 'contracts/Last.sol', status: 'added' },
+  );
+  const { calls } = await runAction(files, 'vendor/*', { maxAuditFiles: '2' });
+  assert.deepEqual(calls.content.map(({ path }) => path), ['contracts/First.SOL', 'contracts/Last.sol']);
+  assert.equal(calls.comments.length, 2);
+  assert.deepEqual(calls.failures, []);
+  assert.ok(calls.info.includes('Skipping excluded file: vendor/First.sol'));
+  assert.ok(calls.info.includes('Skipping excluded file: vendor/Second.sol'));
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.equal(coverage.changedFiles, 103);
+  assert.equal(coverage.reportedFiles, 2);
+  assert.equal(coverage.skippedFiles, 101);
+  assert.equal(coverage.failedFiles, 0);
+
+  const limited = await runAction(files, 'vendor/*', { maxAuditFiles: '1', fileLimitExceeded: true });
+  assert.deepEqual(limited.calls.failures, ['Pull request has 2 eligible files, exceeding max-audit-files (1); no files were audited.']);
+  assert.deepEqual(limited.calls.content, []);
+  assert.deepEqual(limited.calls.fetch, []);
+  assert.deepEqual(limited.calls.comments, []);
+  assert.deepEqual(limited.calls.outputs, []);
+});
+
 test('preserves verified file metadata independently of later page responses', async () => {
   const sha = gitBlobSha('contract ChangedContract {}');
   const files = Array.from({ length: 101 }, (_, i) => ({
