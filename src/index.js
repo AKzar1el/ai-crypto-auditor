@@ -406,8 +406,8 @@ async function run() {
       throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
     }
     
-    // Support backwards compatibility for gemini-api-key
-    const apiKey = core.getInput('api-key') || core.getInput('gemini-api-key');
+    // The deprecated key is Gemini-specific; never forward it to another provider.
+    const apiKey = core.getInput('api-key') || (apiProvider === 'gemini' ? core.getInput('gemini-api-key') : '');
     if (!apiKey) {
       throw new Error("Missing API Key input.");
     }

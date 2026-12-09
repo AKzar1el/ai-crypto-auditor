@@ -156,7 +156,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
   const inputs = {
     'github-token': 'offline-github-token',
-    'api-key': 'offline-api-key',
+    'api-key': faults.apiKey ?? 'offline-api-key',
+    'gemini-api-key': faults.legacyApiKey ?? '',
     'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
     'model': faults.model ?? '',
@@ -300,6 +301,46 @@ test('pull_request_target still audits a valid PR snapshot', async () => {
   assert.equal(calls.fetch.length, 1);
   assert.equal(calls.comments.length, 1);
   assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+});
+
+for (const provider of ['openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
+  test(`does not use a legacy Gemini key for ${provider}`, async () => {
+    const reads = [];
+    const failures = [];
+    const core = {
+      getInput(name) {
+        reads.push(name);
+        return ({ 'github-token': 'offline-github-token', 'api-provider': provider,
+          'gemini-api-key': 'offline-legacy-gemini-key' })[name] || '';
+      },
+      setFailed: message => failures.push(message),
+    };
+    const github = {
+      context: { eventName: 'pull_request', payload: { pull_request: {
+        number: 42, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) },
+      } } },
+      getOctokit() { assert.fail('Missing provider key must not initialize a client'); },
+    };
+    await action.runInNewContext({ core, github, fetch() { assert.fail('Missing provider key must not call an LLM'); } });
+    assert.deepEqual(reads, ['github-token', 'api-provider', 'api-key']);
+    assert.deepEqual(failures, ['Missing API Key input.']);
+  });
+}
+
+test('preserves legacy Gemini authentication when the modern key is absent', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'gemini', apiKey: '', legacyApiKey: 'offline-legacy-gemini-key',
+  });
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.fetch[0].options.headers['x-goog-api-key'], 'offline-legacy-gemini-key');
+  assert.equal(calls.comments.length, 1);
+});
+
+test('prefers the modern API key when both Gemini key inputs are set', async () => {
+  const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
+    provider: 'gemini', legacyApiKey: 'offline-legacy-gemini-key',
+  });
+  assert.equal(calls.fetch[0].options.headers['x-goog-api-key'], 'offline-api-key');
 });
 
 test('applies a fresh 60-second timeout and rejects redirects on every real SDK request, including pagination', async () => {

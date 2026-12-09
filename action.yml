@@ -10,7 +10,7 @@ inputs:
     required: true
     default: '${{ github.token }}'
   gemini-api-key:
-    description: 'Your Gemini API Key (deprecated: use api-key instead)'
+    description: 'Gemini-only API key fallback (deprecated: use api-key instead)'
     required: false
   api-key:
     description: 'Your LLM API Key (OpenAI, Anthropic, Gemini, DeepSeek, Groq, OpenRouter)'
