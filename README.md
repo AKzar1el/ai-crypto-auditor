@@ -30,7 +30,7 @@ An empty GitHub token input fails before provider credentials are read or any AP
 
 Supported file extensions are matched case-insensitively; exclusion globs remain case-sensitive and use the original repository path. After verifying the final PR snapshot, the action logs the counts of successfully reported, failed, and skipped files alongside the total changed-file count. A successful run with zero reported files does not imply that any source was audited.
 
-Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. The encoded length is checked against the advertised byte size before allocating a decoded buffer. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.
+Source files must be returned by GitHub as complete, base64-encoded UTF-8 content. The encoded length, excluding CR/LF line wrapping, is checked against the advertised byte size before normalizing the encoded string or allocating a decoded buffer. Unavailable, malformed, truncated, or non-UTF-8 content is treated as an audit failure rather than sent to the LLM.
 
 Set the optional `max-source-bytes` input (for example, `'65536'`) to limit the UTF-8 source bytes sent per file. Files larger than the limit fail without contacting the LLM, and remaining eligible files are still audited. An empty input preserves the existing behavior; invalid limits fail before API access. This is a per-file source limit, not a token, total-request, or spending cap.
 

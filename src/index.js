@@ -291,12 +291,28 @@ function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceByt
     throw new Error('Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.');
   }
 
-  // GitHub wraps base64 lines; Buffer alone would silently accept malformed input.
-  const encoded = data.content.replace(/[\r\n]/g, '');
-  // Reject inconsistent sizes before allocating a decoded buffer, even if the
-  // advertised size is within the configured source limit.
-  if (encoded.length !== Math.ceil(data.size / 3) * 4) {
+  // GitHub wraps base64 lines. Check the unwrapped length before allocating
+  // either a normalized string or a decoded buffer for an underreported file.
+  const expectedEncodedLength = Math.ceil(data.size / 3) * 4;
+  const raw = data.content;
+  if (raw.length < expectedEncodedLength) {
     throw new Error('GitHub file content is incomplete or invalid base64.');
+  }
+  let encoded = raw;
+  if (raw.length > expectedEncodedLength) {
+    let remaining = expectedEncodedLength;
+    let start = 0;
+    for (const match of raw.matchAll(/[\r\n]+/g)) {
+      remaining -= match.index - start;
+      if (remaining < 0) {
+        throw new Error('GitHub file content is incomplete or invalid base64.');
+      }
+      start = match.index + match[0].length;
+    }
+    if (remaining !== raw.length - start) {
+      throw new Error('GitHub file content is incomplete or invalid base64.');
+    }
+    encoded = raw.replace(/[\r\n]+/g, '');
   }
   // Validate the alphabet, required padding and zero unused bits before decoding.
   // The final sextet of a one-byte or two-byte remainder has 4 or 2 unused bits.

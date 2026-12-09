@@ -265,7 +265,20 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  await action.runInNewContext({ core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash });
+  const sandbox = { core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash };
+  if (faults.forbidNormalizationOf !== undefined) {
+    const context = vm.createContext({ ...sandbox, forbidNormalizationOf: faults.forbidNormalizationOf });
+    vm.runInContext(`
+      const replace = String.prototype.replace;
+      String.prototype.replace = function (...args) {
+        if (String(this) === forbidNormalizationOf) throw new Error('Unexpected base64 normalization');
+        return replace.apply(this, args);
+      };
+    `, context);
+    await action.runInContext(context);
+  } else {
+    await action.runInNewContext(sandbox);
+  }
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
   if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
@@ -520,34 +533,41 @@ test('a failed provider attempt still consumes the cumulative source budget', as
   assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 0, 2, 0]);
 });
 
-test('rejects inconsistent encoded length before allocating a decoded buffer', async () => {
-  const oversized = 'YWFh'.repeat(1024);
-  const decoded = [];
-  const buffer = {
-    concat: Buffer.concat,
-    from(value, encoding) {
-      if (encoding === 'base64') decoded.push(value);
-      return Buffer.from(value, encoding);
-    },
-  };
-  const { calls, code } = await runAction([
-    { filename: 'Underreported.sol', status: 'modified' },
-    { filename: 'Valid.sol', status: 'modified' },
-  ], '', {
-    maxSourceBytes: '32',
-    contentOverridePath: 'Underreported.sol',
-    contentOverrideData: { type: 'file', encoding: 'base64', size: 1, content: oversized },
-    buffer,
+for (const [label, malformed] of [
+  ['oversized unwrapped', 'YWFh'.repeat(1024)],
+  ['oversized wrapped', 'YWFh\r\n'.repeat(1024)],
+  ['undersized wrapped', 'Y\r\n'],
+  ['underfilled despite long wrapping', 'YQ' + '\r\n'.repeat(1024)],
+  ['same-length with a line break', 'YQ=\n'],
+]) {
+  test(`rejects ${label} base64 before normalization or decoding`, async () => {
+    const decoded = [];
+    const buffer = {
+      from(value, encoding) {
+        if (encoding === 'base64') decoded.push(value);
+        return Buffer.from(value, encoding);
+      },
+    };
+    const { calls, code } = await runAction([
+      { filename: 'Underreported.sol', status: 'modified' },
+      { filename: 'Valid.sol', status: 'modified' },
+    ], '', {
+      maxSourceBytes: '32',
+      contentOverridePath: 'Underreported.sol',
+      contentOverrideData: { type: 'file', encoding: 'base64', size: 1, content: malformed },
+      forbidNormalizationOf: malformed,
+      buffer,
+    });
+    assert.deepEqual(decoded, [Buffer.from(code).toString('base64')]);
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Valid\.sol/);
+    assert.deepEqual(calls.errors, ['Failed to audit Underreported.sol: GitHub file content is incomplete or invalid base64.']);
+    assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
+    const coverage = JSON.parse(calls.outputs[0].value);
+    assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 1, 1, 0]);
   });
-  assert.deepEqual(decoded, [Buffer.from(code).toString('base64')]);
-  assert.equal(calls.fetch.length, 1);
-  assert.equal(calls.comments.length, 1);
-  assert.match(calls.comments[0].body, /Valid\.sol/);
-  assert.deepEqual(calls.errors, ['Failed to audit Underreported.sol: GitHub file content is incomplete or invalid base64.']);
-  assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
-  const coverage = JSON.parse(calls.outputs[0].value);
-  assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 1, 1, 0]);
-});
+}
 
 for (const file of [
   { filename: 'Token.sol', status: 'modified' },
