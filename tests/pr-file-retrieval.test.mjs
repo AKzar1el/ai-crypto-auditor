@@ -761,6 +761,30 @@ test('literal exclusions remain exact with large mixed pattern lists', async () 
   assert.equal(JSON.parse(calls.outputs[0].value).skippedFiles, excluded.length);
 });
 
+test('wildcard exclusions preserve anchored matching with repeated stars and duplicate patterns', async () => {
+  const excluded = [
+    'contracts/Private.sol', 'vendor/deep/Generated.sol', 'nested/Vault.sol',
+    'nested/Vault7.sol', 'nested/Vault\u{1f512}.sol', 'nested/RepeatRepeat.sol',
+  ];
+  const audited = [
+    'contracts/Private.sol.backup.sol', 'other/vendor/Generated.sol',
+    'nested/vault7.sol', 'nested/Vault77.sol', 'nested/Repeat.sol',
+    'nested/PreVault7.sol', 'nested/Vault7.rs',
+  ];
+  const patterns = [
+    ...Array.from({ length: 250 }, (_, i) => `unused/Contract${i}*.sol`),
+    'contracts/**Private.sol', 'vendor/***/Generated.sol', 'vendor/*/Generated.sol',
+    'Vault.sol', 'Vault?.sol', 'Vault?.sol', 'Repeat*Repeat.sol',
+  ];
+  const { calls } = await runAction(
+    [...excluded, ...audited].map(filename => ({ filename, status: 'modified' })),
+    patterns.join(','), { maxAuditFiles: String(audited.length) }
+  );
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.comments.length, audited.length);
+  assert.equal(JSON.parse(calls.outputs[0].value).skippedFiles, excluded.length);
+});
+
 test('audits files beyond the first page of a large pull request', async () => {
   const files = Array.from({ length: 100 }, (_, i) => ({
     filename: `docs/file-${i}.md`, status: 'modified',

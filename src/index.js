@@ -266,13 +266,24 @@ function compileExclusions(patternsStr) {
   const literalNames = new Set();
   const pathGlobs = [];
   const nameGlobs = [];
+  const seenGlobs = new Set();
   // Exact patterns need no wildcard matching or per-file code-point conversion.
   for (const raw of patternsStr.split(',')) {
     const pattern = raw.trim();
     if (!pattern) continue;
     const fullPath = pattern.includes('/');
     if (pattern.includes('*') || pattern.includes('?')) {
-      (fullPath ? pathGlobs : nameGlobs).push(Array.from(pattern));
+      // Repeated stars have the same meaning as one star. Compile each glob once.
+      const normalized = pattern.replace(/\*+/g, '*');
+      if (seenGlobs.has(normalized)) continue;
+      seenGlobs.add(normalized);
+      const firstWildcard = normalized.search(/[*?]/);
+      const lastWildcard = Math.max(normalized.lastIndexOf('*'), normalized.lastIndexOf('?'));
+      (fullPath ? pathGlobs : nameGlobs).push({
+        prefix: normalized.slice(0, firstWildcard),
+        suffix: normalized.slice(lastWildcard + 1),
+        tokens: Array.from(normalized),
+      });
     } else {
       (fullPath ? literalPaths : literalNames).add(pattern);
     }
@@ -283,8 +294,11 @@ function compileExclusions(patternsStr) {
       ? filename.slice(filename.lastIndexOf('/') + 1) : '';
     if (literalNames.has(basename)) return true;
     let pathChars, basenameChars;
-    return pathGlobs.some(tokens => matchesGlob(pathChars ??= Array.from(filename), tokens)) ||
-      nameGlobs.some(tokens => matchesGlob(basenameChars ??= Array.from(basename), tokens));
+    // Reject impossible anchored matches before allocating code-point arrays.
+    return pathGlobs.some(({ prefix, suffix, tokens }) => filename.startsWith(prefix) && filename.endsWith(suffix) &&
+      matchesGlob(pathChars ??= Array.from(filename), tokens)) ||
+      nameGlobs.some(({ prefix, suffix, tokens }) => basename.startsWith(prefix) && basename.endsWith(suffix) &&
+        matchesGlob(basenameChars ??= Array.from(basename), tokens));
   };
 }
 
