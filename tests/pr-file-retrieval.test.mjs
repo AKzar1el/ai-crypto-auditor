@@ -530,8 +530,8 @@ test('applies a fresh 60-second timeout and rejects redirects on every real SDK 
   assert.equal(JSON.parse(outputs[0].value).reportedFiles, 1);
 });
 
-for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
-  test(`rejects invalid source byte limit ${maxSourceBytes} before API access`, async () => {
+for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid', ' ', '\t\r\n', '\u00a0']) {
+  test(`rejects invalid source byte limit ${JSON.stringify(maxSourceBytes)} before API access`, async () => {
     const { calls } = await runAction([], '', { maxSourceBytes, invalidSourceLimit: true });
     assert.deepEqual(calls.failures, ['Invalid max-source-bytes. Specify a positive whole number of bytes.']);
     assert.deepEqual(calls.snapshots, []);
@@ -541,8 +541,8 @@ for (const maxSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254
   });
 }
 
-for (const maxAuditFiles of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
-  test(`rejects invalid audit file limit ${maxAuditFiles} before API access`, async () => {
+for (const maxAuditFiles of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid', ' ', '\t\r\n', '\u00a0']) {
+  test(`rejects invalid audit file limit ${JSON.stringify(maxAuditFiles)} before API access`, async () => {
     const { calls } = await runAction([], '', { maxAuditFiles, invalidFileLimit: true });
     assert.deepEqual(calls.failures, ['Invalid max-audit-files. Specify a positive whole number of files.']);
     assert.deepEqual(calls.snapshots, []);
@@ -552,8 +552,8 @@ for (const maxAuditFiles of ['0', '-1', '1.5', '1e3', '0x10', '01', '90071992547
   });
 }
 
-for (const maxTotalSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid']) {
-  test(`rejects invalid total source byte budget ${maxTotalSourceBytes} before API access`, async () => {
+for (const maxTotalSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '9007199254740992', 'invalid', ' ', '\t\r\n', '\u00a0']) {
+  test(`rejects invalid total source byte budget ${JSON.stringify(maxTotalSourceBytes)} before API access`, async () => {
     const { calls } = await runAction([], '', { maxTotalSourceBytes, invalidTotalSourceLimit: true });
     assert.deepEqual(calls.failures, ['Invalid max-total-source-bytes. Specify a positive whole number of bytes.']);
     assert.deepEqual(calls.snapshots, []);
@@ -562,6 +562,19 @@ for (const maxTotalSourceBytes of ['0', '-1', '1.5', '1e3', '0x10', '01', '90071
     assert.deepEqual(calls.outputs, []);
   });
 }
+
+test('preserves valid whitespace-padded limits at their exact boundaries', async () => {
+  const bytes = Buffer.byteLength('contract ChangedContract {}');
+  const { calls } = await runAction([{ filename: 'Exact.sol', status: 'modified' }], '', {
+    maxSourceBytes: ` ${bytes} `,
+    maxAuditFiles: '\t1\n',
+    maxTotalSourceBytes: ` ${bytes} `,
+  });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+});
 
 const auditLimitFiles = [
   { filename: 'contracts/First.SOL', status: 'modified' },

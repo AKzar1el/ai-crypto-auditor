@@ -436,22 +436,23 @@ async function run() {
     const containsConfiguredCredential = text => configuredCredentials.some(secret => text.includes(secret));
 
     const shouldExclude = compileExclusions(core.getInput('exclude-paths'));
-    const rawMaxSourceBytes = core.getInput('max-source-bytes');
+    // Only an actually empty input disables a limit; whitespace alone is invalid.
+    const rawMaxSourceBytes = core.getInput('max-source-bytes', { trimWhitespace: false });
     const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
     if (rawMaxSourceBytes && (!Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 1 ||
-        String(maxSourceBytes) !== rawMaxSourceBytes)) {
+        String(maxSourceBytes) !== rawMaxSourceBytes.trim())) {
       throw new Error('Invalid max-source-bytes. Specify a positive whole number of bytes.');
     }
-    const rawMaxAuditFiles = core.getInput('max-audit-files');
+    const rawMaxAuditFiles = core.getInput('max-audit-files', { trimWhitespace: false });
     const maxAuditFiles = rawMaxAuditFiles ? Number(rawMaxAuditFiles) : null;
     if (rawMaxAuditFiles && (!Number.isSafeInteger(maxAuditFiles) || maxAuditFiles < 1 ||
-        String(maxAuditFiles) !== rawMaxAuditFiles)) {
+        String(maxAuditFiles) !== rawMaxAuditFiles.trim())) {
       throw new Error('Invalid max-audit-files. Specify a positive whole number of files.');
     }
-    const rawMaxTotalSourceBytes = core.getInput('max-total-source-bytes');
+    const rawMaxTotalSourceBytes = core.getInput('max-total-source-bytes', { trimWhitespace: false });
     let remainingSourceBytes = rawMaxTotalSourceBytes ? Number(rawMaxTotalSourceBytes) : null;
     if (rawMaxTotalSourceBytes && (!Number.isSafeInteger(remainingSourceBytes) || remainingSourceBytes < 1 ||
-        String(remainingSourceBytes) !== rawMaxTotalSourceBytes)) {
+        String(remainingSourceBytes) !== rawMaxTotalSourceBytes.trim())) {
       throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
     }
     

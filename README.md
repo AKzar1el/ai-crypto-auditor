@@ -38,6 +38,8 @@ Set `max-audit-files` (for example, `'25'`) to limit the number of eligible file
 
 Set `max-total-source-bytes` (for example, `'262144'`) to cap the cumulative verified UTF-8 source bytes submitted to the LLM in one action run. Every attempted provider request consumes its source bytes, even if the provider or comment publication fails. Files whose advertised size exceeds the remaining budget fail before base64 decoding or contacting the provider; later files that fit may still be audited after their decoded size and blob identity are verified. Excluded files and files rejected before a provider attempt consume no budget. An empty input preserves the existing behavior; invalid limits fail before API access. This bounds raw source bytes, not GitHub retrieval, JSON/request overhead, tokens, or monetary spend.
 
+For all three limits, only an empty input disables the limit. Whitespace-only values are invalid; surrounding whitespace on an otherwise valid positive integer is accepted.
+
 The action also verifies the Git blob SHA of the decoded bytes against the PR changed-file list. Missing or malformed blob SHAs fail the individual audit before source retrieval; mismatched content is rejected before contacting the LLM. Remaining eligible files are still audited.
 
 Before auditing, the action checks the PR number and its head and base commits before and after listing changed files. Every subsequent snapshot check also requires the same PR number. Missing or mismatched PR numbers, stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider when detected during listing. Rerun the audit for the current PR revision if the branch changed.
