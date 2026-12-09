@@ -42,7 +42,7 @@ The action also verifies the Git blob SHA of the decoded bytes against the PR ch
 
 Before auditing, the action checks the PR number and its head and base commits before and after listing changed files. Every subsequent snapshot check also requires the same PR number. Missing or mismatched PR numbers, stale revisions, mismatched file counts, malformed filenames or statuses, or duplicate entries fail the run before retrieving source files or sending source code to the provider when detected during listing. Rerun the audit for the current PR revision if the branch changed.
 
-Changed filenames must be repository-relative Git paths: absolute paths, empty path segments, `.` or `..` segments, and NUL characters are rejected before any source retrieval. Valid paths are passed to GitHub unchanged.
+Changed filenames must be repository-relative Git paths with well-formed Unicode: absolute paths, empty path segments, `.` or `..` segments, NUL characters, and unpaired Unicode surrogates are rejected before any source retrieval. Valid paths are passed to GitHub unchanged.
 
 GitHub's [pull request files endpoint](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files) returns at most 3,000 changed files. Pull requests exceeding that limit fail before pagination or source retrieval; split them into smaller pull requests for a complete audit. A PR with exactly 3,000 files is supported if the listing is complete.
 
@@ -54,7 +54,7 @@ Audit instructions are sent separately from the JSON-encoded filename and source
 
 Each LLM request has a 60-second timeout and rejects HTTP redirects. Only HTTP 200 responses are eligible for audit publication; other statuses, including HTTP 202 (Accepted) and 206 (Partial Content), fail the individual audit even when the response contains report text. Provider failure diagnostics include the provider and HTTP status when available, but omit raw response bodies and transport errors to avoid logging credentials or source code. Unexpected HTTP response bodies are cancelled without being read or delaying subsequent audits.
 
-Successful provider response bodies are limited to 1 MiB of decoded HTTP bytes, including reasoning and metadata. Oversized responses are cancelled before JSON parsing. Malformed UTF-8 is rejected rather than silently replaced during decoding; an initial UTF-8 BOM is supported. Both failures count as individual audit failures, and no partial report is published. Remaining eligible files are still audited.
+Successful provider response bodies are limited to 1 MiB of decoded HTTP bytes, including reasoning and metadata. Oversized responses are cancelled before JSON parsing. Malformed UTF-8 is rejected rather than silently replaced during decoding; an initial UTF-8 BOM is supported. Report text containing escaped unpaired Unicode surrogates is also rejected, even when the JSON body is valid UTF-8. These failures count as individual audit failures, and no partial report is published. Remaining eligible files are still audited.
 
 Gemini authentication uses the `x-goog-api-key` request header, not a URL query parameter. For Gemini, specify a bare model ID (for example, `gemini-2.5-flash`), not a full URL or a `models/` path. Invalid model IDs fail before any PR files are retrieved.
 

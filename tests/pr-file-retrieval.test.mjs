@@ -868,6 +868,8 @@ test('rejects an oversized final changed-file page before any source retrieval',
 
 for (const [label, invalidate, expectedPages] of [
   ['malformed first-page entry', files => { files[99].status = 'invalid'; }, 1],
+  ['unpaired high surrogate in filename', files => { files[99].filename = 'contracts/\uD800.sol'; }, 1],
+  ['unpaired low surrogate in filename', files => { files[99].filename = 'contracts/\uDC00.sol'; }, 1],
   ['duplicate filename within first page', files => { files[99].filename = files[0].filename; }, 1],
   ['duplicate filename across pages', files => { files[199].filename = files[0].filename; }, 2],
 ]) {
@@ -1888,6 +1890,37 @@ test('rejects invalid UTF-8 in otherwise valid provider JSON and continues audit
   assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /confidential report/);
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+});
+
+for (const [provider, responseFor] of [
+  ['openai', content => ({ choices: [{ finish_reason: 'stop', message: { content } }] })],
+  ['gemini', text => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] })],
+  ['anthropic', text => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })],
+]) {
+  for (const [label, invalid] of [['high', '\uD800'], ['low', '\uDC00']]) {
+    test(`${provider} rejects escaped unpaired ${label} surrogates in reports and continues auditing`, async () => {
+      const { calls } = await runAction([
+        { filename: 'First.sol', status: 'modified' },
+        { filename: 'Second.sol', status: 'modified' },
+      ], '', { provider, responseOverride: responseFor('Confidential ' + invalid) });
+      assert.equal(calls.fetch.length, 2);
+      assert.equal(calls.comments.length, 1);
+      assert.match(calls.comments[0].body, /Second\.sol/);
+      assert.deepEqual(calls.errors, [`Failed to audit First.sol: ${provider} API returned invalid Unicode audit content.`]);
+      assert.equal(calls.failures.length, 1);
+      assert.doesNotMatch([...calls.errors, ...calls.failures, ...calls.info].join('\n'), /Confidential/);
+      const coverage = JSON.parse(calls.outputs[0].value);
+      assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
+    });
+  }
+}
+
+test('preserves a well-formed supplementary Unicode character in a filename', async () => {
+  const filename = 'contracts/Vault\u{1F512}.sol';
+  const { calls } = await runAction([{ filename, status: 'modified' }]);
+  assert.equal(calls.content[0].path, filename);
+  assert.equal(calls.comments.length, 1);
+  assert.ok(calls.comments[0].body.includes(filename));
 });
 
 test('preserves valid UTF-8 characters split across response chunks', async () => {

@@ -214,6 +214,10 @@ async function callLlm(auditData, provider, apiKey, model) {
   if (typeof report !== 'string' || !report.trim()) {
     throw new Error(`${provider} API returned no audit content.`);
   }
+  // JSON escapes can introduce lone surrogates even in a valid UTF-8 response body.
+  if (!report.isWellFormed()) {
+    throw new Error(`${provider} API returned invalid Unicode audit content.`);
+  }
   return report;
 }
 
@@ -468,7 +472,7 @@ async function run() {
       // Reject malformed entries and duplicates as soon as they appear, including across pages.
       for (const file of data) {
         if (typeof file?.filename !== 'string' || !file.filename ||
-            file.filename.includes('\0') ||
+            !file.filename.isWellFormed() || file.filename.includes('\0') ||
             file.filename.split('/').some(segment => !segment || segment === '.' || segment === '..') ||
             !validStatuses.has(file.status) || seenFilenames.has(file.filename)) {
           throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
