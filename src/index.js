@@ -475,6 +475,10 @@ async function run() {
     if (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model)) {
       throw new Error('Invalid model input. Specify a well-formed model identifier without whitespace or control characters.');
     }
+    // Invisible formatting can disguise a misconfigured identifier without being whitespace.
+    if (/\p{Default_Ignorable_Code_Point}/u.test(model)) {
+      throw new Error('Invalid model input. Model identifiers must not contain invisible formatting characters.');
+    }
     // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
     if (apiProvider === 'gemini' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
       throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');

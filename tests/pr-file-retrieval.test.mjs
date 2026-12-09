@@ -1996,6 +1996,34 @@ for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'op
   }
 }
 
+for (const provider of ['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']) {
+  for (const [label, invisible] of [
+    ['zero-width space', '\u200b'], ['soft hyphen', '\u00ad'],
+    ['combining grapheme joiner', '\u034f'], ['variation selector', '\ufe0f'],
+    ['supplementary variation selector', '\u{e0100}'],
+  ]) {
+    test(`rejects ${label} in the ${provider} model before API access`, async () => {
+      const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+        provider, model: `model${invisible}name`, invalidModel: true,
+      });
+      assert.deepEqual(calls.failures, ['Invalid model input. Model identifiers must not contain invisible formatting characters.']);
+      for (const key of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs']) {
+        assert.equal(calls[key].length, 0, key);
+      }
+    });
+  }
+}
+
+test('rejects an invisible-only effective legacy model instead of selecting a default', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'openai', legacyModel: '\u200b', invalidModel: true,
+  });
+  assert.deepEqual(calls.failures, ['Invalid model input. Model identifiers must not contain invisible formatting characters.']);
+  for (const key of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs']) {
+    assert.equal(calls[key].length, 0, key);
+  }
+});
+
 test('rejects a malformed effective legacy model before API access', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
     provider: 'openai', legacyModel: 'invalid model', invalidModel: true,
