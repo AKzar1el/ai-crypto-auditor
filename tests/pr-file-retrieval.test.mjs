@@ -738,6 +738,29 @@ test('exclusion matching preserves Unicode code points and the eligible-file lim
   assert.ok(calls.info.includes('Audit coverage: 3 reported, 0 failed, 3 skipped, 6 changed files.'));
 });
 
+test('literal exclusions remain exact with large mixed pattern lists', async () => {
+  const excluded = [
+    'contracts/OnlyHere.sol', 'nested/Exact[1].sol', 'other/Vault\u{1f512}.sol',
+    'vendor/deep/Generated.sol', 'nested/Match7.sol',
+  ];
+  const audited = [
+    'other/OnlyHere.sol', 'nested/Exact1.sol', 'other/vault\u{1f512}.sol',
+    'nested/Exact[1].sol.backup.sol', 'nested/Match77.sol', 'other/vendor/Generated.sol',
+  ];
+  const patterns = [
+    ...Array.from({ length: 250 }, (_, i) => `unused/Contract${i}.sol`),
+    'contracts/OnlyHere.sol', 'Exact[1].sol', 'Vault\u{1f512}.sol',
+    'vendor/*', 'Match?.sol', 'Exact[1].sol', '',
+  ];
+  const { calls } = await runAction(
+    [...excluded, ...audited].map(filename => ({ filename, status: 'modified' })),
+    patterns.join(','), { maxAuditFiles: String(audited.length) }
+  );
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.comments.length, audited.length);
+  assert.equal(JSON.parse(calls.outputs[0].value).skippedFiles, excluded.length);
+});
+
 test('audits files beyond the first page of a large pull request', async () => {
   const files = Array.from({ length: 100 }, (_, i) => ({
     filename: `docs/file-${i}.md`, status: 'modified',

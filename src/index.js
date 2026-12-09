@@ -262,17 +262,29 @@ function matchesGlob(chars, tokens) {
 }
 
 function compileExclusions(patternsStr) {
-  const patterns = patternsStr.split(',').map(p => p.trim()).filter(Boolean).map(pattern => ({
-    fullPath: pattern.includes('/'),
-    tokens: Array.from(pattern),
-  }));
+  const literalPaths = new Set();
+  const literalNames = new Set();
+  const pathGlobs = [];
+  const nameGlobs = [];
+  // Exact patterns need no wildcard matching or per-file code-point conversion.
+  for (const raw of patternsStr.split(',')) {
+    const pattern = raw.trim();
+    if (!pattern) continue;
+    const fullPath = pattern.includes('/');
+    if (pattern.includes('*') || pattern.includes('?')) {
+      (fullPath ? pathGlobs : nameGlobs).push(Array.from(pattern));
+    } else {
+      (fullPath ? literalPaths : literalNames).add(pattern);
+    }
+  }
   return filename => {
+    if (literalPaths.has(filename)) return true;
+    const basename = literalNames.size || nameGlobs.length
+      ? filename.slice(filename.lastIndexOf('/') + 1) : '';
+    if (literalNames.has(basename)) return true;
     let pathChars, basenameChars;
-    return patterns.some(({ fullPath, tokens }) => matchesGlob(
-      fullPath ? (pathChars ??= Array.from(filename)) :
-        (basenameChars ??= Array.from(filename.slice(filename.lastIndexOf('/') + 1))),
-      tokens
-    ));
+    return pathGlobs.some(tokens => matchesGlob(pathChars ??= Array.from(filename), tokens)) ||
+      nameGlobs.some(tokens => matchesGlob(basenameChars ??= Array.from(basename), tokens));
   };
 }
 
