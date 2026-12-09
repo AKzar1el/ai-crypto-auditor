@@ -736,6 +736,28 @@ test('audits files beyond the first page of a large pull request', async () => {
   assert.equal(calls.comments.length, 2);
 });
 
+test('preserves verified file metadata independently of later page responses', async () => {
+  const sha = gitBlobSha('contract ChangedContract {}');
+  const files = Array.from({ length: 101 }, (_, i) => ({
+    filename: `docs/file-${i}.md`, status: 'modified', sha,
+  }));
+  files[0] = { filename: 'contracts/First.sol', status: 'modified', sha, patch: '@@ unused diff @@' };
+  files[100] = { filename: 'contracts/Last.sol', status: 'added', sha };
+  const firstPage = files.slice(0, 100).map(file => ({ ...file }));
+  const pages = [firstPage];
+  Object.defineProperty(pages, 1, { get() {
+    firstPage[0].status = 'removed';
+    firstPage[0].sha = 'invalid';
+    return [files[100]];
+  } });
+  const { calls } = await runAction(files, '', { listPageOverrides: pages });
+  assert.deepEqual(calls.content.map(({ path }) => path), [
+    'contracts/First.sol', 'contracts/Last.sol',
+  ]);
+  assert.equal(calls.comments.length, 2);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 2);
+});
+
 test('accepts a complete changed-file list at GitHub\'s 3,000-file limit', async () => {
   const files = Array.from({ length: 3000 }, (_, i) => ({
     filename: `docs/file-${i}.md`, status: 'modified',

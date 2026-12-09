@@ -456,7 +456,8 @@ async function run() {
           throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
         }
         seenFilenames.add(file.filename);
-        files.push(file);
+        // Keep only the metadata needed for auditing, not the potentially large patch payload.
+        files.push({ filename: file.filename, status: file.status, sha: file.sha });
       }
     }
     const finalFileCount = await checkSnapshot();
