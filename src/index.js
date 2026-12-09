@@ -217,8 +217,8 @@ async function callLlm(auditData, provider, apiKey, model) {
   if (!report.isWellFormed()) {
     throw new Error(`${provider} API returned invalid Unicode audit content.`);
   }
-  // JSON can also encode non-printing controls; preserve normal Markdown whitespace.
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(report)) {
+  // Reject invisible controls that can obscure or reorder findings; preserve Markdown whitespace and RTL text.
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Bidi_Control}]/u.test(report)) {
     throw new Error(`${provider} API returned invalid control characters in audit content.`);
   }
   return report;

@@ -2244,7 +2244,12 @@ for (const [provider, responseFor] of [
   ['gemini', text => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] })],
   ['anthropic', text => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })],
 ]) {
-  for (const [label, invalid] of [['NUL', '\x00'], ['escape', '\x1b'], ['DEL', '\x7f'], ['C1', '\x9b']]) {
+  for (const [label, invalid] of [
+    ['NUL', '\x00'], ['escape', '\x1b'], ['DEL', '\x7f'], ['C1', '\x9b'],
+    ['Arabic letter mark', '\u061c'], ['left-to-right mark', '\u200e'], ['right-to-left mark', '\u200f'],
+    ['right-to-left override', '\u202e'], ['left-to-right embedding', '\u202a'], ['pop directional formatting', '\u202c'],
+    ['right-to-left isolate', '\u2067'], ['pop directional isolate', '\u2069'],
+  ]) {
     test(`${provider} rejects ${label} control characters in reports and continues auditing`, async () => {
       const { calls } = await runAction([
         { filename: 'First.sol', status: 'modified' },
@@ -2260,8 +2265,8 @@ for (const [provider, responseFor] of [
       assert.deepEqual([coverage.reportedFiles, coverage.failedFiles], [1, 1]);
     });
   }
-  test(`${provider} preserves ordinary Markdown whitespace in audit content`, async () => {
-    const report = '## LOW\r\n\tExample\nAudit \u00e9 \u{1F512}';
+  test(`${provider} preserves ordinary Markdown whitespace and multilingual audit content`, async () => {
+    const report = '## LOW\r\n\tExample\nAudit \u00e9 \u{1F512} \u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627';
     const { calls } = await runAction([{ filename: 'Vault.sol', status: 'modified' }], '', {
       provider, responseOverride: responseFor(report),
     });
