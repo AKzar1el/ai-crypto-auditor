@@ -1629,6 +1629,27 @@ test('rejects an unsupported provider before retrieving code or contacting any A
   assert.match(calls.failures[0], /Unsupported api-provider/);
 });
 
+for (const provider of [' ', '\t\r\n', '\u00a0']) {
+  test(`rejects a whitespace-only provider instead of defaulting to Gemini: ${JSON.stringify(provider)}`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+      provider, apiKey: '', legacyApiKey: 'offline-legacy-gemini-key', invalidProvider: true,
+    });
+    assert.match(calls.failures[0], /Unsupported api-provider/);
+    for (const key of ['snapshots', 'list', 'content', 'fetch', 'comments', 'outputs']) {
+      assert.equal(calls[key].length, 0, key);
+    }
+  });
+}
+
+for (const [provider, hostname] of [['', 'generativelanguage.googleapis.com'], [' OpenAI ', 'api.openai.com']]) {
+  test(`preserves provider selection compatibility: ${JSON.stringify(provider)}`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', { provider });
+    assert.equal(calls.fetch.length, 1);
+    assert.equal(new URL(calls.fetch[0].url).hostname, hostname);
+    assert.equal(calls.comments.length, 1);
+  });
+}
+
 for (const [provider, responseOverride] of [
   ['gemini', { error: { message: 'Sensitive error: offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['anthropic', { error: { message: 'Sensitive error: offline-api-key' }, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }] }],

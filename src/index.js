@@ -404,7 +404,8 @@ async function run() {
     if (/[^\x21-\x7e]/.test(githubToken)) {
       throw new Error('Invalid GitHub token input. Use a single printable ASCII token.');
     }
-    const apiProvider = (core.getInput('api-provider') || 'gemini').toLowerCase().trim();
+    // Apply the default only to an actually empty input, before whitespace normalization.
+    const apiProvider = (core.getInput('api-provider', { trimWhitespace: false }) || 'gemini').toLowerCase().trim();
     // Fail closed rather than sending source code and credentials to a different provider.
     if (!Object.hasOwn(DEFAULT_MODELS, apiProvider)) {
       throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
