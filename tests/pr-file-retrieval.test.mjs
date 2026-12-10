@@ -826,6 +826,7 @@ for (const [name, files, faults, counts] of [
     const [reportedFiles, failedFiles, skippedFiles] = counts;
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
+      eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
     });
     assert.equal(calls.failures.length, failedFiles > 0 ? 1 : 0);
   });
@@ -1026,6 +1027,8 @@ test('counts and audits only eligible candidates across pages while preserving c
   }));
   files[0] = { filename: 'contracts/First.SOL', status: 'modified' };
   files[1] = { filename: 'vendor/First.sol', status: 'added' };
+  files[2] = { filename: 'vendor/Removed.md', status: 'removed' };
+  files[3] = { filename: 'vendor/Guide.md', status: 'modified' };
   files.push(
     { filename: 'contracts/Removed.sol', status: 'removed' },
     { filename: 'vendor/Second.sol', status: 'modified' },
@@ -1042,6 +1045,8 @@ test('counts and audits only eligible candidates across pages while preserving c
   assert.equal(coverage.reportedFiles, 2);
   assert.equal(coverage.skippedFiles, 101);
   assert.equal(coverage.failedFiles, 0);
+  assert.equal(coverage.eligibleFiles, 2);
+  assert.deepEqual(coverage.skippedByReason, { removed: 2, unsupported: 97, excluded: 2 });
 
   const limited = await runAction(files, 'vendor/*', { maxAuditFiles: '1', fileLimitExceeded: true });
   assert.deepEqual(limited.calls.failures, ['Pull request has 2 eligible files, exceeding max-audit-files (1); no files were audited.']);
@@ -1427,6 +1432,7 @@ test('does not count the same GitHub comment ID for multiple file audits', async
   assert.match(calls.failures[0], /1 file audit/);
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
+    eligibleFiles: 3, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
   });
 });
 
@@ -1468,6 +1474,7 @@ for (const [name, response] of [
     assert.equal(calls.outputs[0].name, 'audit-coverage');
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
+      eligibleFiles: 2, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
     });
   });
 }
