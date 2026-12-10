@@ -164,7 +164,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const feedback = data.promptFeedback;
     if ((feedback !== undefined && !isRecord(feedback)) || feedback?.blockReason != null ||
         invalidSafetyRatings(feedback?.safetyRatings) ||
-        candidate?.finishReason !== 'STOP' || unexpectedIndex(candidate) || unexpectedRole(candidate.content, 'model') ||
+        candidate?.finishReason !== 'STOP' || candidate.error != null || unexpectedIndex(candidate) || unexpectedRole(candidate.content, 'model') ||
         invalidSafetyRatings(candidate.safetyRatings)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
@@ -202,7 +202,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     const message = choice?.message;
     // Reject contradictory streaming or non-text output even when a stop reason is present.
     if (choice?.finish_reason !== 'stop' || unexpectedIndex(choice) || choice.error != null || unexpectedRole(message, 'assistant') ||
-        choice.delta != null || message?.audio != null ||
+        choice.delta != null || message?.error != null || message?.audio != null ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
         message?.function_call != null) {

@@ -1714,10 +1714,12 @@ for (const [provider, hostname] of [['', 'generativelanguage.googleapis.com'], [
 
 for (const [provider, responseOverride] of [
   ['gemini', { error: { message: 'Sensitive error: offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { candidates: [{ error: { message: 'Sensitive error: offline-api-key' }, finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['anthropic', { error: { message: 'Sensitive error: offline-api-key' }, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }] }],
   ...['openai', 'deepseek', 'groq', 'openrouter'].flatMap(provider => [
     [provider, { error: { message: 'Sensitive error: offline-api-key' }, choices: [{ finish_reason: 'stop', message: { content: 'Partial report' } }] }],
     [provider, { choices: [{ error: { message: 'Sensitive error: offline-api-key' }, finish_reason: 'stop', message: { content: 'Partial report' } }] }],
+    [provider, { choices: [{ finish_reason: 'stop', message: { error: { message: 'Sensitive error: offline-api-key' }, content: 'Partial report' } }] }],
   ]),
   ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
@@ -1864,8 +1866,17 @@ test('enforces the complete comment size limit without truncating reports or ski
 test('accepts a completed text response with empty optional refusal, tool, audio and streaming metadata', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
     responseOverride: { error: null, choices: [{ error: null, finish_reason: 'stop', delta: null, message: {
-      content: 'Complete audit report', refusal: null, tool_calls: [], function_call: null, audio: null,
+      content: 'Complete audit report', error: null, refusal: null, tool_calls: [], function_call: null, audio: null,
     } }] },
+  });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Complete audit report/);
+});
+
+test('accepts a completed Gemini candidate with a null error field', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'gemini', responseOverride: { candidates: [{ error: null, finishReason: 'STOP', content: { parts: [{ text: 'Complete audit report' }] } }] },
   });
   assert.deepEqual(calls.failures, []);
   assert.equal(calls.comments.length, 1);
