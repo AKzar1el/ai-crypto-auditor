@@ -1766,6 +1766,14 @@ for (const [provider, responseOverride] of [
     { type: 'thinking', thinking: 'Internal reasoning', signature: null },
     { type: 'redacted_thinking' }, { type: 'redacted_thinking', data: {} },
   ].map(block => ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
+  ...[
+    { type: 'text', text: 'Partial report', id: 'tool_1', name: 'unexpected', input: {} },
+    { type: 'text', text: 'Partial report', thinking: 'Internal reasoning' },
+    { type: 'thinking', thinking: 'Internal reasoning', text: 'Unexpected final text' },
+    { type: 'redacted_thinking', data: 'opaque', text: 'Unexpected final text' },
+    { type: 'thinking', thinking: 'Internal reasoning', data: 'opaque' },
+    { type: 'text', text: 'Partial report', content: [{ type: 'tool_result', tool_use_id: 'tool_1' }] },
+  ].map(block => ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
   ...['openai', 'deepseek', 'groq', 'openrouter'].map(provider => [provider, {
     choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
   }]),
@@ -1808,7 +1816,7 @@ for (const [provider, responseOverride] of [
     { type: 'thinking', thinking: 'Internal reasoning', signature: 'opaque-signature' },
     { type: 'thinking', thinking: 'Internal reasoning without signature' },
     { type: 'redacted_thinking', data: 'Internal reasoning' },
-    { type: 'text', text: 'First finding' }, { type: 'text', text: 'Second finding' },
+    { type: 'text', text: 'First finding', citations: null }, { type: 'text', text: 'Second finding', citations: [] },
   ] }],
 ]) {
   test(`preserves all final ${provider} text blocks without internal reasoning`, async () => {

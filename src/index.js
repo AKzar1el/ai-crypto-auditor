@@ -184,8 +184,16 @@ async function callLlm(auditData, provider, apiKey, model) {
         (data.type !== undefined && data.type !== 'message')) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
+    // A block must carry only fields compatible with its declared output type.
+    // Preserve optional citation metadata on text and null error fields.
+    const blockFields = {
+      text: ['type', 'text', 'citations', 'error'],
+      thinking: ['type', 'thinking', 'signature', 'error'],
+      redacted_thinking: ['type', 'data', 'error'],
+    };
     if (!Array.isArray(data.content) || data.content.some(block =>
-      !['text', 'thinking', 'redacted_thinking'].includes(block?.type) ||
+      typeof block?.type !== 'string' || !Object.hasOwn(blockFields, block.type) ||
+      Object.keys(block).some(key => !blockFields[block.type].includes(key)) ||
       block.error != null ||
       (block.type === 'text' && typeof block.text !== 'string') ||
       (block.type === 'thinking' && (typeof block.thinking !== 'string' ||
