@@ -278,6 +278,12 @@ function compileExclusions(patternsStr) {
   for (const raw of patternsStr.split(',')) {
     const pattern = raw.trim();
     if (!pattern) continue;
+    // These patterns cannot match any valid repository-relative Git path.
+    // Fail closed rather than silently disclosing files meant to be excluded.
+    if (!pattern.isWellFormed() || pattern.includes('\0') ||
+        pattern.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
+      throw new Error('Invalid exclude-paths. Use well-formed repository-relative patterns without empty, dot, or dot-dot segments or NUL characters.');
+    }
     const fullPath = pattern.includes('/');
     if (pattern.includes('*') || pattern.includes('?')) {
       // Repeated stars have the same meaning as one star. Compile each glob once.

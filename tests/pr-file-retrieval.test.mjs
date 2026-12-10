@@ -896,6 +896,19 @@ for (const excludePaths of [' ', '\t\n', ',', ' , ,\t ', '\u00a0,\u2003']) {
   });
 }
 
+for (const excludePaths of ['./private/*', '/private/*', 'private//*.sol', 'private/../*.sol', 'private/./*.sol', 'private/', '.', '..', 'vendor/*,./private/*', 'private/\u0000*.sol', 'private/\ud800*.sol']) {
+  test(`rejects impossible exclusion patterns before API access: ${JSON.stringify(excludePaths)}`, async () => {
+    const { calls } = await runAction([{ filename: 'private/Vault.sol', status: 'modified' }], excludePaths, { invalidExclusions: true });
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
+    assert.deepEqual(calls.failures, ['Invalid exclude-paths. Use well-formed repository-relative patterns without empty, dot, or dot-dot segments or NUL characters.']);
+  });
+}
+
 test('exclusion globs match whole paths or basenames without interpreting regex syntax', async () => {
   const excluded = [
     'contracts/Token[1].sol',
@@ -903,6 +916,8 @@ test('exclusion globs match whole paths or basenames without interpreting regex 
     'vendor/nested/Generated.sol',
     'contracts/Vault1.sol',
     'contracts/(Proxy)+.sol',
+    '.private/Vault.sol',
+    'contracts/.Hidden.sol',
   ];
   const audited = [
     'contracts/Token1.sol',
@@ -915,7 +930,7 @@ test('exclusion globs match whole paths or basenames without interpreting regex 
   ];
   const { calls } = await runAction(
     [...excluded, ...audited].map(filename => ({ filename, status: 'modified' })),
-    ' contracts/Token[1].sol, Token.sol, vendor/*, contracts/Vault?.sol, contracts/(Proxy)+.sol '
+    ' contracts/Token[1].sol, Token.sol, vendor/*, contracts/Vault?.sol, contracts/(Proxy)+.sol, .private/*, .Hidden.sol '
   );
   assert.deepEqual(calls.content.map(({ path }) => path), audited);
   assert.equal(calls.fetch.length, audited.length);
