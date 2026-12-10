@@ -1402,6 +1402,21 @@ for (const [name, publicationOverride] of [
   });
 }
 
+test('does not count the same GitHub comment ID for multiple file audits', async () => {
+  const { calls, headSha, baseSha } = await runAction([
+    { filename: 'contracts/First.sol', status: 'modified' },
+    { filename: 'contracts/Second.sol', status: 'modified' },
+    { filename: 'contracts/Third.sol', status: 'modified' },
+  ], '', { publicationOverride: ({ body }) => ({ status: 201, data: { id: 2, body } }) });
+  assert.equal(calls.fetch.length, 3);
+  assert.equal(calls.comments.length, 3, 'A duplicate confirmation must not be retried');
+  assert.deepEqual(calls.errors, ['Failed to audit contracts/Second.sol: GitHub did not confirm report publication.']);
+  assert.match(calls.failures[0], /1 file audit/);
+  assert.deepEqual(JSON.parse(calls.outputs[0].value), {
+    headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
+  });
+});
+
 for (const [name, response] of [
   ['missing response', null],
   ['non-creation status', { status: 200, data: { id: 1 } }],

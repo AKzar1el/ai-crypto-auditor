@@ -594,6 +594,7 @@ async function run() {
     }
     let failedAudits = 0;
     let reportedAudits = 0;
+    const confirmedCommentIds = new Set();
     let publishedSinceSnapshot = false;
     
     for (const file of auditCandidates) {
@@ -701,11 +702,13 @@ ${auditReport}
         // Some responses omit the body; an explicitly returned body must confirm
         // the submitted report, allowing only CRLF-to-LF normalization.
         if (publication?.status !== 201 || !Number.isSafeInteger(commentId) || commentId <= 0 ||
+            confirmedCommentIds.has(commentId) ||
             (Object.hasOwn(publication.data, 'body') && (typeof publication.data.body !== 'string' ||
               publication.data.body.replace(/\r\n/g, '\n') !== commentBody.replace(/\r\n/g, '\n')))) {
           throw new Error('GitHub did not confirm report publication.');
         }
 
+        confirmedCommentIds.add(commentId);
         reportedAudits++;
         publishedSinceSnapshot = true;
         core.info(`Audit report posted for ${displayFilename}`);
