@@ -217,6 +217,8 @@ async function callLlm(auditData, provider, apiKey, model) {
         choice.delta != null || message?.error != null || message?.audio != null ||
         (message?.refusal != null && message.refusal !== '') ||
         (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+        (message?.annotations != null && (!Array.isArray(message.annotations) ||
+          message.annotations.some(annotation => !isRecord(annotation)))) ||
         message?.function_call != null) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }

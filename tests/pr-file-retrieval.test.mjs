@@ -1786,6 +1786,8 @@ for (const [provider, responseOverride] of [
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', function_call: { name: 'unexpected' } } }] }],
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', audio: { id: 'unexpected-audio' } } }] }],
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', audio: false } }] }],
+    ...[false, 'invalid', {}, [null], [[]], ['invalid']].map(annotations =>
+      [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report', annotations } }] }]),
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report' }, delta: { content: 'Streaming fragment' } }] }],
     [provider, { choices: [{ finish_reason: 'stop', message: { content: 'Partial report' }, delta: {} }] }],
   ]),
@@ -1896,6 +1898,18 @@ test('accepts a completed text response with empty optional refusal, tool, audio
   assert.equal(calls.comments.length, 1);
   assert.match(calls.comments[0].body, /Complete audit report/);
 });
+
+for (const annotations of [null, [], [{ type: 'url_citation', url_citation: { url: 'https://example.com', title: 'Annotation title', start_index: 0, end_index: 8 } }]]) {
+  test(`accepts optional OpenAI-compatible annotations (${JSON.stringify(annotations)}) without publishing metadata`, async () => {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+      responseOverride: { choices: [{ finish_reason: 'stop', message: { content: 'Complete audit report', annotations } }] },
+    });
+    assert.deepEqual(calls.failures, []);
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /Complete audit report/);
+    assert.doesNotMatch(calls.comments[0].body, /Annotation title|example\.com/);
+  });
+}
 
 test('accepts a completed Gemini candidate and content with null error fields', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
