@@ -179,6 +179,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     context: {
       eventName: faults.eventName ?? 'pull_request',
       repo: { owner, repo },
+      apiUrl: faults.apiUrl ?? 'https://api.github.com',
       payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
     getOctokit(token) {
@@ -1388,6 +1389,7 @@ for (const [name, publicationOverride] of [
   ['omitted body', () => ({ status: 201, data: { id: 1 } })],
   ['matching body', ({ body }) => ({ status: 201, data: { id: 1, body } })],
   ['normalized CRLF', ({ body }) => ({ status: 201, data: { id: 1, body: body.replace(/\r\n/g, '\n') } })],
+  ['matching issue URL', ({ body }) => ({ status: 201, data: { id: 1, body, issue_url: 'https://api.github.com/repos/TEST-OWNER/Test-Repo/issues/42' } })],
 ]) {
   test(`counts a confirmed report publication (${name})`, async () => {
     const { calls } = await runAction([{ filename: 'contracts/First.sol', status: 'modified' }], '', {
@@ -1401,6 +1403,16 @@ for (const [name, publicationOverride] of [
     assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
   });
 }
+
+test('accepts a matching GitHub Enterprise issue URL with an API path prefix', async () => {
+  const { calls } = await runAction([{ filename: 'contracts/First.sol', status: 'modified' }], '', {
+    apiUrl: 'https://github.example.com/api/v3/',
+    publicationOverride: ({ body }) => ({ status: 201, data: { id: 1, body, issue_url: 'https://github.example.com/api/v3/repos/test-owner/test-repo/issues/42' } }),
+  });
+  assert.deepEqual(calls.errors, []);
+  assert.deepEqual(calls.failures, []);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+});
 
 test('does not count the same GitHub comment ID for multiple file audits', async () => {
   const { calls, headSha, baseSha } = await runAction([
@@ -1429,6 +1441,11 @@ for (const [name, response] of [
   ['different returned body', { status: 201, data: { id: 1, body: 'Sensitive audit text offline-github-token' } }],
   ['null returned body', { status: 201, data: { id: 1, body: null } }],
   ['malformed returned body', { status: 201, data: { id: 1, body: {} } }],
+  ['different issue number', { status: 201, data: { id: 1, issue_url: 'https://api.github.com/repos/test-owner/test-repo/issues/43' } }],
+  ['different issue repository', { status: 201, data: { id: 1, issue_url: 'https://api.github.com/repos/test-owner/other-repo/issues/42' } }],
+  ['different issue host', { status: 201, data: { id: 1, issue_url: 'https://other.example/repos/test-owner/test-repo/issues/42' } }],
+  ['null issue URL', { status: 201, data: { id: 1, issue_url: null } }],
+  ['malformed issue URL', { status: 201, data: { id: 1, issue_url: {} } }],
 ]) {
   test(`does not count an unconfirmed report publication (${name})`, async () => {
     const { calls, headSha, baseSha } = await runAction([
