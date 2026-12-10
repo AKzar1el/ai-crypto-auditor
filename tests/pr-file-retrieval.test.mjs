@@ -284,7 +284,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit || faults.invalidExclusions) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -882,6 +882,19 @@ test('escapes invisible filename formatting without changing Git paths or confla
   assert.equal(JSON.parse(JSON.parse(calls.fetch[0].options.body).messages[1].content).filename, displayName);
   assert.doesNotMatch(calls.info.join(' '), /\p{Default_Ignorable_Code_Point}/u);
 });
+
+for (const excludePaths of [' ', '\t\n', ',', ' , ,\t ', '\u00a0,\u2003']) {
+  test(`rejects a nonempty exclusion list with no patterns: ${JSON.stringify(excludePaths)}`, async () => {
+    const { calls } = await runAction([{ filename: 'Private.sol', status: 'modified' }], excludePaths, { invalidExclusions: true });
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.list, []);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.comments, []);
+    assert.deepEqual(calls.outputs, []);
+    assert.deepEqual(calls.failures, ['Invalid exclude-paths. Specify at least one exclusion pattern or leave the input empty.']);
+  });
+}
 
 test('exclusion globs match whole paths or basenames without interpreting regex syntax', async () => {
   const excluded = [

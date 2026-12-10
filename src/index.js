@@ -295,6 +295,10 @@ function compileExclusions(patternsStr) {
       (fullPath ? literalPaths : literalNames).add(pattern);
     }
   }
+  // Only an actually empty input intentionally disables exclusions.
+  if (patternsStr && !literalPaths.size && !literalNames.size && !pathGlobs.length && !nameGlobs.length) {
+    throw new Error('Invalid exclude-paths. Specify at least one exclusion pattern or leave the input empty.');
+  }
   return filename => {
     if (literalPaths.has(filename)) return true;
     const basename = literalNames.size || nameGlobs.length
@@ -443,7 +447,7 @@ async function run() {
     const configuredCredentials = [apiKey, githubToken, legacyApiKey].filter(Boolean);
     const containsConfiguredCredential = text => configuredCredentials.some(secret => text.includes(secret));
 
-    const shouldExclude = compileExclusions(core.getInput('exclude-paths'));
+    const shouldExclude = compileExclusions(core.getInput('exclude-paths', { trimWhitespace: false }));
     // Only an actually empty input disables a limit; whitespace alone is invalid.
     const rawMaxSourceBytes = core.getInput('max-source-bytes', { trimWhitespace: false });
     const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
