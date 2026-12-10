@@ -544,6 +544,7 @@ async function run() {
     }
     const auditCandidates = [];
     let eligibleCount = 0;
+    const skippedByReason = { removed: 0, unsupported: 0, excluded: 0 };
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
     const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
     const seenFilenames = new Set();
@@ -568,12 +569,16 @@ async function run() {
           throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
         }
         seenFilenames.add(file.filename);
-        // Validate every entry, but retain only candidates that need an audit or skip log.
-        if (file.status !== 'removed' &&
-            auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase())) {
+        // Assign exactly one skip reason, with the same precedence as eligibility.
+        if (file.status === 'removed') {
+          skippedByReason.removed++;
+        } else if (!auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase())) {
+          skippedByReason.unsupported++;
+        } else {
           const excluded = shouldExclude(file.filename);
           auditCandidates.push({ filename: file.filename, sha: file.sha, excluded });
-          if (!excluded) eligibleCount++;
+          if (excluded) skippedByReason.excluded++;
+          else eligibleCount++;
         }
       }
     }
@@ -731,7 +736,10 @@ ${auditReport}
 
     // Detect drift during the last comment request (or an entirely failed audit).
     await assertCurrentSnapshot();
-    const skippedAudits = expectedFileCount - reportedAudits - failedAudits;
+    const skippedAudits = skippedByReason.removed + skippedByReason.unsupported + skippedByReason.excluded;
+    if (reportedAudits + failedAudits !== eligibleCount || eligibleCount + skippedAudits !== expectedFileCount) {
+      throw new Error('Audit coverage counts are inconsistent; verified coverage was not emitted.');
+    }
     core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${expectedFileCount} changed files.`);
     // Publish one atomic, revision-bound result only after the final snapshot check.
     core.setOutput('audit-coverage', JSON.stringify({
@@ -740,7 +748,9 @@ ${auditReport}
       changedFiles: expectedFileCount,
       reportedFiles: reportedAudits,
       failedFiles: failedAudits,
-      skippedFiles: skippedAudits
+      skippedFiles: skippedAudits,
+      eligibleFiles: eligibleCount,
+      skippedByReason
     }));
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
