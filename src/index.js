@@ -742,7 +742,7 @@ ${auditReport}
     }
     core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${expectedFileCount} changed files.`);
     // Publish one atomic, revision-bound result only after the final snapshot check.
-    core.setOutput('audit-coverage', JSON.stringify({
+    const coverage = {
       headSha,
       baseSha,
       changedFiles: expectedFileCount,
@@ -751,7 +751,44 @@ ${auditReport}
       skippedFiles: skippedAudits,
       eligibleFiles: eligibleCount,
       skippedByReason
-    }));
+    };
+    core.setOutput('audit-coverage', JSON.stringify(coverage));
+    // The job summary is a human-readable view of the same verified counts, not a second audit.
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const status = failedAudits > 0
+        ? 'Incomplete audit: see the job errors for failed files.'
+        : eligibleCount === 0
+          ? 'No eligible files: no audit reports were published.'
+          : 'All eligible files reported.';
+      const markdown = [
+        '## AI Crypto Auditor - verified coverage',
+        '',
+        `**${status}**`,
+        '',
+        `Head: \`${coverage.headSha}\``,
+        `Base: \`${coverage.baseSha}\``,
+        '',
+        '| Measure | Count |',
+        '| --- | ---: |',
+        `| Changed files | ${coverage.changedFiles} |`,
+        `| Eligible files | ${coverage.eligibleFiles} |`,
+        `| Reports published | ${coverage.reportedFiles} |`,
+        `| Failed audits | ${coverage.failedFiles} |`,
+        `| Skipped files | ${coverage.skippedFiles} |`,
+        `| Removed files | ${coverage.skippedByReason.removed} |`,
+        `| Unsupported extensions | ${coverage.skippedByReason.unsupported} |`,
+        `| Excluded by pattern | ${coverage.skippedByReason.excluded} |`,
+        '',
+        'Publication of an AI-generated report is not proof that source is vulnerability-free. Review findings in the pull request.',
+        '',
+      ].join('\n');
+      try {
+        await core.summary.addRaw(markdown).write();
+      } catch {
+        // A runner summary I/O failure must not invalidate the verified JSON result.
+        core.warning('Could not write audit coverage job summary. See the audit-coverage output and job logs.');
+      }
+    }
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
     }

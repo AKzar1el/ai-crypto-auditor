@@ -110,6 +110,12 @@ The `audit-coverage` action output is a JSON object with `headSha`, `baseSha`, `
 
 Give the audit step an `id: audit` to consume the result in later steps. For example, a downstream step can use `if: always() && steps.audit.outputs.audit-coverage != ''` and read the counts with `fromJSON(steps.audit.outputs.audit-coverage).reportedFiles`. Check the output is present before parsing it, and treat missing coverage separately from verified zero coverage. Use `fromJSON(steps.audit.outputs.audit-coverage).skippedByReason.excluded` to distinguish intentional exclusions from unsupported extensions or removed files. `eligibleFiles` includes failed audits as well as successfully reported ones; it is not a count of successful reports.
 
+### Read coverage in the Actions job summary
+
+Open the workflow run's Summary page to see the verified head and base revisions, publication and failure counts, and skip reasons. No additional workflow step, provider request, or source disclosure is required. The summary distinguishes incomplete audits and runs with no eligible files from runs in which every eligible file received a report. It is not a security pass or a substitute for reviewing the findings in the pull request.
+
+The summary is written only after the same final snapshot verification as the JSON output. If job summaries are unavailable, the JSON output and job logs remain authoritative; a summary write failure produces a warning without changing the audit's success or failure status.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (`.sol`), Rust/Anchor (`.rs`), and Move (`.move`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (`.py`, `.js`, `.ts`) for risk management bugs, calculation errors, or API misuse.

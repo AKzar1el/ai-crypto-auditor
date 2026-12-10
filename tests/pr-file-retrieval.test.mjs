@@ -145,7 +145,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   const code = 'contract ChangedContract {}';
   files = files.map(file => ({ sha: gitBlobSha(code), ...file }));
   const report = '## LOW\nMock audit report';
-  const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [], outputs: [] };
+  const calls = { snapshots: [], list: [], content: [], fetch: [], comments: [], errors: [], failures: [], info: [], outputs: [], summaries: [], warnings: [] };
   const failGitHub = (stage, count) => {
     if (faults.githubFailure?.stage === stage && count === (faults.githubFailure.count ?? 1)) {
       throw Object.assign(new Error('Sensitive SDK details: offline-github-token and confidential audit text'), {
@@ -174,6 +174,15 @@ async function runAction(files, excludePaths = '', faults = {}) {
     error: message => calls.errors.push(message),
     setFailed: message => calls.failures.push(message),
     setOutput: (name, value) => calls.outputs.push({ name, value }),
+    warning: message => calls.warnings.push(message),
+    summary: {
+      addRaw(markdown) {
+        return { async write() {
+          if (faults.summaryFailure) throw new Error('Sensitive summary file path');
+          calls.summaries.push(markdown);
+        } };
+      },
+    },
   };
   const github = {
     context: {
@@ -271,7 +280,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  const sandbox = { core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash };
+  const sandbox = { core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash,
+    process: { env: faults.noSummary ? {} : { GITHUB_STEP_SUMMARY: 'mock-summary' } } };
   if (faults.forbidNormalizationOf !== undefined) {
     const context = vm.createContext({ ...sandbox, forbidNormalizationOf: faults.forbidNormalizationOf });
     vm.runInContext(`
@@ -517,7 +527,7 @@ test('applies a fresh 60-second timeout and rejects redirects on every real SDK 
     return signal;
   };
   let providerCalls = 0;
-  await action.runInNewContext({ core, github, Buffer, TextDecoder, createHash, AbortSignal: { timeout },
+  await action.runInNewContext({ core, github, Buffer, TextDecoder, createHash, AbortSignal: { timeout }, process: { env: {} },
     fetch: async (_url, options) => {
       providerCalls++;
       assert.equal(options.signal, signals.at(-1));
@@ -829,8 +839,57 @@ for (const [name, files, faults, counts] of [
       eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
     });
     assert.equal(calls.failures.length, failedFiles > 0 ? 1 : 0);
+    assert.equal(calls.summaries.length, 1);
+    const summary = calls.summaries[0];
+    assert.ok(summary.includes('## AI Crypto Auditor - verified coverage'));
+    assert.ok(summary.includes(`| Changed files | ${files.length} |`));
+    assert.ok(summary.includes(`| Eligible files | ${reportedFiles + failedFiles} |`));
+    assert.ok(summary.includes(`| Reports published | ${reportedFiles} |`));
+    assert.ok(summary.includes(`| Failed audits | ${failedFiles} |`));
+    assert.ok(summary.includes(`| Skipped files | ${skippedFiles} |`));
+    assert.ok(summary.includes(`| Unsupported extensions | ${skippedFiles} |`));
+    assert.ok(summary.includes(headSha));
+    assert.ok(summary.includes(baseSha));
+    assert.ok(summary.includes(failedFiles > 0 ? 'Incomplete audit' : reportedFiles === 0 ? 'No eligible files' : 'All eligible files reported'));
+    assert.ok(summary.includes('not proof that source is vulnerability-free'));
+    assert.doesNotMatch(summary, /offline-api-key|offline-github-token|Mock audit report|ChangedContract|Token\.sol/);
   });
 }
+
+test('job summary shows mutually exclusive skip reasons without exposing filenames', async () => {
+  const { calls } = await runAction([
+    { filename: 'private/Removed.sol', status: 'removed' },
+    { filename: 'private/Excluded.sol', status: 'modified' },
+    { filename: 'private/Unsupported.txt', status: 'modified' },
+  ], 'private/*');
+  assert.equal(calls.summaries.length, 1);
+  for (const reason of ['Removed files', 'Excluded by pattern', 'Unsupported extensions']) {
+    assert.ok(calls.summaries[0].includes(`| ${reason} | 1 |`));
+  }
+  assert.doesNotMatch(calls.summaries[0], /private\//);
+  assert.equal(calls.fetch.length, 0);
+});
+
+test('summary is optional and a write failure does not invalidate verified coverage', async () => {
+  const files = [{ filename: 'Token.sol', status: 'modified' }];
+  for (const faults of [{ noSummary: true }, { summaryFailure: true }]) {
+    const { calls } = await runAction(files, '', faults);
+    assert.equal(calls.summaries.length, 0);
+    assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+    assert.deepEqual(calls.failures, []);
+    assert.deepEqual(calls.warnings, faults.summaryFailure ? ['Could not write audit coverage job summary. See the audit-coverage output and job logs.'] : []);
+  }
+});
+
+test('revision drift prevents publication of a verified job summary', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    snapshots: [{}, {}, {}, { head: { sha: 'different-head' } }], snapshotFailure: true,
+  });
+  assert.equal(calls.summaries.length, 0);
+  assert.equal(calls.outputs.length, 0);
+  assert.equal(calls.failures.length, 1);
+  assert.match(calls.failures[0], /revision changed/);
+});
 
 test('renders untrusted filenames safely without changing the retrieved path', async () => {
   const filename = 'contracts/Token\n::notice::unexpected\r\x1b`##[warning].sol';
