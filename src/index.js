@@ -598,7 +598,7 @@ async function run() {
     if (maxAuditFiles !== null && eligibleCount > maxAuditFiles) {
       throw new Error(`Pull request has ${eligibleCount} eligible files, exceeding max-audit-files (${maxAuditFiles}); no files were audited.`);
     }
-    let failedAudits = 0;
+    const failedByStage = { preProvider: 0, provider: 0, publication: 0 };
     let reportedAudits = 0;
     let requestsAttempted = 0;
     let sourceBytesAttempted = 0;
@@ -614,7 +614,7 @@ async function run() {
         continue;
       }
       if (sensitiveFilename) {
-        failedAudits++;
+        failedByStage.preProvider++;
         core.error('Filename contained a configured credential; file was not audited.');
         continue;
       }
@@ -650,7 +650,7 @@ async function run() {
 
         auditData = JSON.stringify({ filename: displayFilename, source: content });
       } catch (err) {
-        failedAudits++;
+        failedByStage.preProvider++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
         // A failed retrieval may have raced with a PR update.
         await assertCurrentSnapshot();
@@ -672,7 +672,7 @@ async function run() {
           throw new Error('Audit response contained a configured credential; report was not published.');
         }
       } catch (err) {
-        failedAudits++;
+        failedByStage.provider++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
         await assertCurrentSnapshot();
         continue;
@@ -733,7 +733,7 @@ ${auditReport}
         publishedSinceSnapshot = true;
         core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
-        failedAudits++;
+        failedByStage.publication++;
         core.error(`Failed to audit ${displayFilename}: ${err.message}`);
         await assertCurrentSnapshot();
       }
@@ -741,6 +741,7 @@ ${auditReport}
 
     // Detect drift during the last comment request (or an entirely failed audit).
     await assertCurrentSnapshot();
+    const failedAudits = failedByStage.preProvider + failedByStage.provider + failedByStage.publication;
     const skippedAudits = skippedByReason.removed + skippedByReason.unsupported + skippedByReason.excluded;
     if (reportedAudits + failedAudits !== eligibleCount || eligibleCount + skippedAudits !== expectedFileCount) {
       throw new Error('Audit coverage counts are inconsistent; verified coverage was not emitted.');
@@ -756,6 +757,7 @@ ${auditReport}
       skippedFiles: skippedAudits,
       eligibleFiles: eligibleCount,
       skippedByReason,
+      failedByStage,
       providerUsage: { requestsAttempted, sourceBytesAttempted, sourceByteLimit, remainingSourceBytes }
     };
     core.setOutput('audit-coverage', JSON.stringify(coverage));
@@ -780,6 +782,9 @@ ${auditReport}
         `| Eligible files | ${coverage.eligibleFiles} |`,
         `| Reports published | ${coverage.reportedFiles} |`,
         `| Failed audits | ${coverage.failedFiles} |`,
+        `| Failed before provider attempt | ${coverage.failedByStage.preProvider} |`,
+        `| Failed at provider response | ${coverage.failedByStage.provider} |`,
+        `| Failed at report publication | ${coverage.failedByStage.publication} |`,
         `| Skipped files | ${coverage.skippedFiles} |`,
         `| Removed files | ${coverage.skippedByReason.removed} |`,
         `| Unsupported extensions | ${coverage.skippedByReason.unsupported} |`,
@@ -788,6 +793,8 @@ ${auditReport}
         `| Source bytes attempted | ${coverage.providerUsage.sourceBytesAttempted} |`,
         `| Source-byte limit | ${coverage.providerUsage.sourceByteLimit ?? 'Not configured'} |`,
         `| Remaining source-byte budget | ${coverage.providerUsage.remainingSourceBytes ?? 'Not configured'} |`,
+        '',
+        'Failure stages identify where an eligible audit stopped; see job errors for the specific reason.',
         '',
         'Provider usage counts attempted disclosures of verified source bytes, including failed requests. It does not measure delivery, tokens, or cost.',
         '',

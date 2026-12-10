@@ -863,6 +863,7 @@ for (const [name, files, faults, counts] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
       eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
+      failedByStage: { preProvider: 0, provider: failedFiles, publication: 0 },
       providerUsage: {
         requestsAttempted: reportedFiles + failedFiles,
         sourceBytesAttempted: (reportedFiles + failedFiles) * Buffer.byteLength(code),
@@ -889,6 +890,35 @@ for (const [name, files, faults, counts] of [
     assert.doesNotMatch(summary, /offline-api-key|offline-github-token|Mock audit report|ChangedContract|Token\.sol/);
   });
 }
+
+test('verified failure stages diagnose a mixed partial audit without disclosing file details', async () => {
+  const { calls } = await runAction([
+    { filename: 'offline-api-key.sol', status: 'modified' },
+    { filename: 'Retrieval.sol', status: 'modified' },
+    { filename: 'Provider.sol', status: 'modified' },
+    { filename: 'Publication.sol', status: 'modified' },
+    { filename: 'Success.sol', status: 'modified' },
+    { filename: 'README.md', status: 'modified' },
+  ], '', {
+    credentialFilename: true,
+    contentPath: 'Retrieval.sol',
+    providerFailure: true,
+    publicationOverride: { status: 200, data: { id: 1 } },
+  });
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual(coverage.failedByStage, { preProvider: 2, provider: 1, publication: 1 });
+  assert.equal(coverage.failedFiles, 4);
+  assert.equal(coverage.reportedFiles, 1);
+  assert.equal(coverage.skippedFiles, 1);
+  assert.equal(calls.fetch.length, 3);
+  assert.equal(calls.comments.length, 2);
+  assert.equal(calls.failures.length, 1);
+  assert.equal(calls.summaries.length, 1);
+  for (const [label, count] of [['Failed before provider attempt', 2], ['Failed at provider response', 1], ['Failed at report publication', 1]]) {
+    assert.ok(calls.summaries[0].includes('| ' + label + ' | ' + count + ' |'));
+  }
+  assert.doesNotMatch(calls.outputs[0].value + calls.summaries[0], /offline-api-key|Retrieval\.sol|Provider\.sol|Publication\.sol|Success\.sol|Mock audit report/);
+});
 
 test('job summary shows mutually exclusive skip reasons without exposing filenames', async () => {
   const { calls } = await runAction([
@@ -1526,6 +1556,7 @@ test('does not count the same GitHub comment ID for multiple file audits', async
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
     eligibleFiles: 3, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+    failedByStage: { preProvider: 0, provider: 0, publication: 1 },
     providerUsage: { requestsAttempted: 3, sourceBytesAttempted: 3 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
   });
 });
@@ -1569,6 +1600,7 @@ for (const [name, response] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
       eligibleFiles: 2, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+      failedByStage: { preProvider: 0, provider: 0, publication: 1 },
       providerUsage: { requestsAttempted: 2, sourceBytesAttempted: 2 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
     });
   });
