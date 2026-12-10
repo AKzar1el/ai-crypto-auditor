@@ -660,6 +660,11 @@ test('enforces a cumulative UTF-8 byte budget at the exact boundary', async () =
   assert.deepEqual(calls.failures, ['1 file audit(s) failed. See errors above for details.']);
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [3, 2, 1, 0]);
+  assert.deepEqual(coverage.providerUsage, {
+    requestsAttempted: 2, sourceBytesAttempted: Number(maxTotalSourceBytes),
+    sourceByteLimit: Number(maxTotalSourceBytes), remainingSourceBytes: 0,
+  });
+  assert.ok(calls.summaries[0].includes('| Remaining source-byte budget | 0 |'));
 });
 
 test('an oversized source does not consume the cumulative budget needed by later eligible files', async () => {
@@ -690,6 +695,10 @@ test('an oversized source does not consume the cumulative budget needed by later
   assert.deepEqual(calls.errors, ['Failed to audit Large.sol: Source exceeds remaining max-total-source-bytes budget; file was not sent to the provider.']);
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [3, 1, 1, 1]);
+  assert.deepEqual(coverage.providerUsage, {
+    requestsAttempted: 1, sourceBytesAttempted: Buffer.byteLength(code),
+    sourceByteLimit: Buffer.byteLength(code), remainingSourceBytes: 0,
+  });
 });
 
 test('a failed provider attempt still consumes the cumulative source budget', async () => {
@@ -709,6 +718,23 @@ test('a failed provider attempt still consumes the cumulative source budget', as
   assert.deepEqual(calls.failures, ['2 file audit(s) failed. See errors above for details.']);
   const coverage = JSON.parse(calls.outputs[0].value);
   assert.deepEqual([coverage.changedFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [2, 0, 2, 0]);
+  const sourceBytes = Buffer.byteLength('contract ChangedContract {}');
+  assert.deepEqual(coverage.providerUsage, {
+    requestsAttempted: 1, sourceBytesAttempted: sourceBytes,
+    sourceByteLimit: sourceBytes, remainingSourceBytes: 0,
+  });
+});
+
+test('reports unused source-byte budget when retrieval fails before any provider attempt', async () => {
+  const { calls } = await runAction([{ filename: 'Private.sol', status: 'modified' }], '', {
+    maxTotalSourceBytes: '100', contentOverridePath: 'Private.sol', contentOverrideData: null,
+  });
+  assert.equal(calls.fetch.length, 0);
+  assert.deepEqual(JSON.parse(calls.outputs[0].value).providerUsage, {
+    requestsAttempted: 0, sourceBytesAttempted: 0, sourceByteLimit: 100, remainingSourceBytes: 100,
+  });
+  assert.ok(calls.summaries[0].includes('| Remaining source-byte budget | 100 |'));
+  assert.doesNotMatch(calls.summaries[0], /Private\.sol/);
 });
 
 for (const [label, malformed] of [
@@ -829,7 +855,7 @@ for (const [name, files, faults, counts] of [
   ['all failed', [{ filename: 'Token.sol', status: 'modified' }], { providerFailure: true }, [0, 1, 0]],
 ]) {
   test(`publishes verified JSON coverage for a ${name} audit`, async () => {
-    const { calls, headSha, baseSha } = await runAction(files, '', faults);
+    const { calls, headSha, baseSha, code } = await runAction(files, '', faults);
     assert.equal(calls.outputs.length, 1);
     assert.equal(calls.outputs[0].name, 'audit-coverage');
     assert.equal(typeof calls.outputs[0].value, 'string');
@@ -837,6 +863,11 @@ for (const [name, files, faults, counts] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
       eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
+      providerUsage: {
+        requestsAttempted: reportedFiles + failedFiles,
+        sourceBytesAttempted: (reportedFiles + failedFiles) * Buffer.byteLength(code),
+        sourceByteLimit: null, remainingSourceBytes: null,
+      },
     });
     assert.equal(calls.failures.length, failedFiles > 0 ? 1 : 0);
     assert.equal(calls.summaries.length, 1);
@@ -848,6 +879,9 @@ for (const [name, files, faults, counts] of [
     assert.ok(summary.includes(`| Failed audits | ${failedFiles} |`));
     assert.ok(summary.includes(`| Skipped files | ${skippedFiles} |`));
     assert.ok(summary.includes(`| Unsupported extensions | ${skippedFiles} |`));
+    assert.ok(summary.includes(`| Provider requests attempted | ${reportedFiles + failedFiles} |`));
+    assert.ok(summary.includes(`| Source bytes attempted | ${(reportedFiles + failedFiles) * Buffer.byteLength(code)} |`));
+    assert.ok(summary.includes('| Source-byte limit | Not configured |'));
     assert.ok(summary.includes(headSha));
     assert.ok(summary.includes(baseSha));
     assert.ok(summary.includes(failedFiles > 0 ? 'Incomplete audit' : reportedFiles === 0 ? 'No eligible files' : 'All eligible files reported'));
@@ -1480,7 +1514,7 @@ test('accepts matching GitHub Enterprise issue and comment URLs with an API path
 });
 
 test('does not count the same GitHub comment ID for multiple file audits', async () => {
-  const { calls, headSha, baseSha } = await runAction([
+  const { calls, headSha, baseSha, code } = await runAction([
     { filename: 'contracts/First.sol', status: 'modified' },
     { filename: 'contracts/Second.sol', status: 'modified' },
     { filename: 'contracts/Third.sol', status: 'modified' },
@@ -1492,6 +1526,7 @@ test('does not count the same GitHub comment ID for multiple file audits', async
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
     eligibleFiles: 3, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+    providerUsage: { requestsAttempted: 3, sourceBytesAttempted: 3 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
   });
 });
 
@@ -1520,7 +1555,7 @@ for (const [name, response] of [
   ['contradictory comment URL despite matching issue URL', { status: 201, data: { id: 1, issue_url: 'https://api.github.com/repos/test-owner/test-repo/issues/42', url: 'https://api.github.com/repos/test-owner/test-repo/issues/comments/2' } }],
 ]) {
   test(`does not count an unconfirmed report publication (${name})`, async () => {
-    const { calls, headSha, baseSha } = await runAction([
+    const { calls, headSha, baseSha, code } = await runAction([
       { filename: 'contracts/First.sol', status: 'modified' },
       { filename: 'contracts/Second.sol', status: 'modified' },
     ], '', { publicationOverride: response });
@@ -1534,6 +1569,7 @@ for (const [name, response] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
       eligibleFiles: 2, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+      providerUsage: { requestsAttempted: 2, sourceBytesAttempted: 2 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
     });
   });
 }

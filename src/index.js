@@ -482,7 +482,8 @@ async function run() {
       throw new Error('Invalid max-audit-files. Specify a positive whole number of files.');
     }
     const rawMaxTotalSourceBytes = core.getInput('max-total-source-bytes', { trimWhitespace: false });
-    let remainingSourceBytes = rawMaxTotalSourceBytes ? Number(rawMaxTotalSourceBytes) : null;
+    const sourceByteLimit = rawMaxTotalSourceBytes ? Number(rawMaxTotalSourceBytes) : null;
+    let remainingSourceBytes = sourceByteLimit;
     if (rawMaxTotalSourceBytes && (!Number.isSafeInteger(remainingSourceBytes) || remainingSourceBytes < 1 ||
         String(remainingSourceBytes) !== rawMaxTotalSourceBytes.trim())) {
       throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
@@ -599,6 +600,8 @@ async function run() {
     }
     let failedAudits = 0;
     let reportedAudits = 0;
+    let requestsAttempted = 0;
+    let sourceBytesAttempted = 0;
     const confirmedCommentIds = new Set();
     let publishedSinceSnapshot = false;
     
@@ -660,6 +663,8 @@ async function run() {
       let auditReport;
       try {
         // Charge every attempted disclosure, even if the provider or publication fails.
+        requestsAttempted++;
+        sourceBytesAttempted += sourceBytes;
         if (remainingSourceBytes !== null) remainingSourceBytes -= sourceBytes;
         auditReport = await callLlm(auditData, apiProvider, apiKey, model);
         // A successful provider response is still untrusted and may reflect credentials.
@@ -750,7 +755,8 @@ ${auditReport}
       failedFiles: failedAudits,
       skippedFiles: skippedAudits,
       eligibleFiles: eligibleCount,
-      skippedByReason
+      skippedByReason,
+      providerUsage: { requestsAttempted, sourceBytesAttempted, sourceByteLimit, remainingSourceBytes }
     };
     core.setOutput('audit-coverage', JSON.stringify(coverage));
     // The job summary is a human-readable view of the same verified counts, not a second audit.
@@ -778,6 +784,12 @@ ${auditReport}
         `| Removed files | ${coverage.skippedByReason.removed} |`,
         `| Unsupported extensions | ${coverage.skippedByReason.unsupported} |`,
         `| Excluded by pattern | ${coverage.skippedByReason.excluded} |`,
+        `| Provider requests attempted | ${coverage.providerUsage.requestsAttempted} |`,
+        `| Source bytes attempted | ${coverage.providerUsage.sourceBytesAttempted} |`,
+        `| Source-byte limit | ${coverage.providerUsage.sourceByteLimit ?? 'Not configured'} |`,
+        `| Remaining source-byte budget | ${coverage.providerUsage.remainingSourceBytes ?? 'Not configured'} |`,
+        '',
+        'Provider usage counts attempted disclosures of verified source bytes, including failed requests. It does not measure delivery, tokens, or cost.',
         '',
         'Publication of an AI-generated report is not proof that source is vulnerability-free. Review findings in the pull request.',
         '',

@@ -112,7 +112,9 @@ Give the audit step an `id: audit` to consume the result in later steps. For exa
 
 ### Read coverage in the Actions job summary
 
-Open the workflow run's Summary page to see the verified head and base revisions, publication and failure counts, and skip reasons. No additional workflow step, provider request, or source disclosure is required. The summary distinguishes incomplete audits and runs with no eligible files from runs in which every eligible file received a report. It is not a security pass or a substitute for reviewing the findings in the pull request.
+The verified `audit-coverage` JSON also includes `providerUsage`: `requestsAttempted` counts provider audit attempts, `sourceBytesAttempted` counts the verified raw UTF-8 bytes charged to those attempts, and `sourceByteLimit` and `remainingSourceBytes` show the configured cumulative budget and its remainder (both `null` when no `max-total-source-bytes` limit is configured). Failed provider attempts and failed comment publications still consume their attempted source bytes; skipped files and files rejected before a provider attempt do not. These aggregate counts are not proof that the provider received the data, a token count, or a spending estimate. They contain no filenames or source content.
+
+Open the workflow run's Summary page to see the verified head and base revisions, publication and failure counts, skip reasons, and attempted provider usage and source-byte budget. No additional workflow step, provider request, or source disclosure is required. The summary distinguishes incomplete audits and runs with no eligible files from runs in which every eligible file received a report. It is not a security pass or a substitute for reviewing the findings in the pull request.
 
 The summary is written only after the same final snapshot verification as the JSON output. If job summaries are unavailable, the JSON output and job logs remain authoritative; a summary write failure produces a warning without changing the audit's success or failure status.
 
