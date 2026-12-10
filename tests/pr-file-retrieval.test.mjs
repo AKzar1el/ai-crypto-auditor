@@ -1715,7 +1715,15 @@ for (const [provider, hostname] of [['', 'generativelanguage.googleapis.com'], [
 for (const [provider, responseOverride] of [
   ['gemini', { error: { message: 'Sensitive error: offline-api-key' }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
   ['gemini', { candidates: [{ error: { message: 'Sensitive error: offline-api-key' }, finishReason: 'STOP', content: { parts: [{ text: 'Partial report' }] } }] }],
+  ['gemini', { candidates: [{ finishReason: 'STOP', content: { error: { message: 'Sensitive error: offline-api-key' }, parts: [{ text: 'Partial report' }] } }] }],
   ['anthropic', { error: { message: 'Sensitive error: offline-api-key' }, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }] }],
+  ...[
+    { type: 'text', text: 'Partial report' },
+    { type: 'thinking', thinking: 'Internal reasoning' },
+    { type: 'redacted_thinking', data: 'opaque' },
+  ].map(block => ['anthropic', { stop_reason: 'end_turn', content: [
+    { type: 'text', text: 'Partial report' }, { ...block, error: { message: 'Sensitive error: offline-api-key' } },
+  ] }]),
   ...['openai', 'deepseek', 'groq', 'openrouter'].flatMap(provider => [
     [provider, { error: { message: 'Sensitive error: offline-api-key' }, choices: [{ finish_reason: 'stop', message: { content: 'Partial report' } }] }],
     [provider, { choices: [{ error: { message: 'Sensitive error: offline-api-key' }, finish_reason: 'stop', message: { content: 'Partial report' } }] }],
@@ -1874,13 +1882,27 @@ test('accepts a completed text response with empty optional refusal, tool, audio
   assert.match(calls.comments[0].body, /Complete audit report/);
 });
 
-test('accepts a completed Gemini candidate with a null error field', async () => {
+test('accepts a completed Gemini candidate and content with null error fields', async () => {
   const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
-    provider: 'gemini', responseOverride: { candidates: [{ error: null, finishReason: 'STOP', content: { parts: [{ text: 'Complete audit report' }] } }] },
+    provider: 'gemini', responseOverride: { candidates: [{ error: null, finishReason: 'STOP', content: { error: null, parts: [{ text: 'Complete audit report' }] } }] },
   });
   assert.deepEqual(calls.failures, []);
   assert.equal(calls.comments.length, 1);
   assert.match(calls.comments[0].body, /Complete audit report/);
+});
+
+test('accepts completed Anthropic text and reasoning blocks with null error fields', async () => {
+  const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', {
+    provider: 'anthropic', responseOverride: { stop_reason: 'end_turn', content: [
+      { type: 'thinking', thinking: 'Internal reasoning', error: null },
+      { type: 'redacted_thinking', data: 'opaque', error: null },
+      { type: 'text', text: 'Complete audit report', error: null },
+    ] },
+  });
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 1);
+  assert.match(calls.comments[0].body, /Complete audit report/);
+  assert.doesNotMatch(calls.comments[0].body, /Internal reasoning|opaque/);
 });
 
 for (const provider of ['gemini', 'openai', 'deepseek', 'groq', 'openrouter']) {

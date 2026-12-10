@@ -164,7 +164,8 @@ async function callLlm(auditData, provider, apiKey, model) {
     const feedback = data.promptFeedback;
     if ((feedback !== undefined && !isRecord(feedback)) || feedback?.blockReason != null ||
         invalidSafetyRatings(feedback?.safetyRatings) ||
-        candidate?.finishReason !== 'STOP' || candidate.error != null || unexpectedIndex(candidate) || unexpectedRole(candidate.content, 'model') ||
+        candidate?.finishReason !== 'STOP' || candidate.error != null || candidate.content?.error != null ||
+        unexpectedIndex(candidate) || unexpectedRole(candidate.content, 'model') ||
         invalidSafetyRatings(candidate.safetyRatings)) {
       throw new Error(`${provider} API did not complete the audit response.`);
     }
@@ -185,6 +186,7 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     if (!Array.isArray(data.content) || data.content.some(block =>
       !['text', 'thinking', 'redacted_thinking'].includes(block?.type) ||
+      block.error != null ||
       (block.type === 'text' && typeof block.text !== 'string') ||
       (block.type === 'thinking' && (typeof block.thinking !== 'string' ||
         (Object.hasOwn(block, 'signature') && typeof block.signature !== 'string'))) ||
