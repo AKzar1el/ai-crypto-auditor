@@ -698,7 +698,11 @@ ${auditReport}
 
         // A resolved request alone is not proof of comment creation. Do not retry an ambiguous write.
         const commentId = publication?.data?.id;
-        if (publication?.status !== 201 || !Number.isSafeInteger(commentId) || commentId <= 0) {
+        // Some responses omit the body; an explicitly returned body must confirm
+        // the submitted report, allowing only CRLF-to-LF normalization.
+        if (publication?.status !== 201 || !Number.isSafeInteger(commentId) || commentId <= 0 ||
+            (Object.hasOwn(publication.data, 'body') && (typeof publication.data.body !== 'string' ||
+              publication.data.body.replace(/\r\n/g, '\n') !== commentBody.replace(/\r\n/g, '\n')))) {
           throw new Error('GitHub did not confirm report publication.');
         }
 

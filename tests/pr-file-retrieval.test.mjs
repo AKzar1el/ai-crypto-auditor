@@ -224,8 +224,10 @@ async function runAction(files, excludePaths = '', faults = {}) {
         issues: { async createComment(args) {
           calls.comments.push(args);
           failGitHub('publication', calls.comments.length);
-          if (calls.comments.length === 1 && 'publicationOverride' in faults) return faults.publicationOverride;
-          return { status: 201, data: { id: calls.comments.length } };
+          if (calls.comments.length === 1 && 'publicationOverride' in faults) {
+            return typeof faults.publicationOverride === 'function' ? faults.publicationOverride(args) : faults.publicationOverride;
+          }
+          return { status: 201, data: { id: calls.comments.length, body: args.body } };
         } },
       } };
       return octokit;
@@ -1382,6 +1384,24 @@ for (const [stage, status, diagnostic, expectedFetches, expectedComments] of [
   });
 }
 
+for (const [name, publicationOverride] of [
+  ['omitted body', () => ({ status: 201, data: { id: 1 } })],
+  ['matching body', ({ body }) => ({ status: 201, data: { id: 1, body } })],
+  ['normalized CRLF', ({ body }) => ({ status: 201, data: { id: 1, body: body.replace(/\r\n/g, '\n') } })],
+]) {
+  test(`counts a confirmed report publication (${name})`, async () => {
+    const { calls } = await runAction([{ filename: 'contracts/First.sol', status: 'modified' }], '', {
+      publicationOverride,
+      responseOverride: { choices: [{ finish_reason: 'stop', message: { content: 'First finding\r\nSecond finding' } }] },
+    });
+    assert.equal(calls.comments.length, 1);
+    assert.match(calls.comments[0].body, /First finding\r\nSecond finding/);
+    assert.deepEqual(calls.errors, []);
+    assert.deepEqual(calls.failures, []);
+    assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+  });
+}
+
 for (const [name, response] of [
   ['missing response', null],
   ['non-creation status', { status: 200, data: { id: 1 } }],
@@ -1391,6 +1411,9 @@ for (const [name, response] of [
   ['string comment ID', { status: 201, data: { id: '1' } }],
   ['nonpositive comment ID', { status: 201, data: { id: 0 } }],
   ['unsafe comment ID', { status: 201, data: { id: Number.MAX_SAFE_INTEGER + 1 } }],
+  ['different returned body', { status: 201, data: { id: 1, body: 'Sensitive audit text offline-github-token' } }],
+  ['null returned body', { status: 201, data: { id: 1, body: null } }],
+  ['malformed returned body', { status: 201, data: { id: 1, body: {} } }],
 ]) {
   test(`does not count an unconfirmed report publication (${name})`, async () => {
     const { calls, headSha, baseSha } = await runAction([
