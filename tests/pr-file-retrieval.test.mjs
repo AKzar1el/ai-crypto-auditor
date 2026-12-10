@@ -1773,6 +1773,8 @@ for (const [provider, responseOverride] of [
     { type: 'redacted_thinking', data: 'opaque', text: 'Unexpected final text' },
     { type: 'thinking', thinking: 'Internal reasoning', data: 'opaque' },
     { type: 'text', text: 'Partial report', content: [{ type: 'tool_result', tool_use_id: 'tool_1' }] },
+    ...[false, 'invalid', {}, [null], [[]], ['invalid']].map(citations =>
+      ({ type: 'text', text: 'Partial report', citations })),
   ].map(block => ['anthropic', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Partial report' }, block] }]),
   ...['openai', 'deepseek', 'groq', 'openrouter'].map(provider => [provider, {
     choices: [{ finish_reason: 'length', message: { content: 'Partial report' } }],
@@ -1817,6 +1819,7 @@ for (const [provider, responseOverride] of [
     { type: 'thinking', thinking: 'Internal reasoning without signature' },
     { type: 'redacted_thinking', data: 'Internal reasoning' },
     { type: 'text', text: 'First finding', citations: null }, { type: 'text', text: 'Second finding', citations: [] },
+    { type: 'text', text: 'Third finding', citations: [{ type: 'char_location', cited_text: 'Source excerpt', document_index: 0, document_title: null, start_char_index: 0, end_char_index: 14 }] },
   ] }],
 ]) {
   test(`preserves all final ${provider} text blocks without internal reasoning`, async () => {
@@ -1827,6 +1830,10 @@ for (const [provider, responseOverride] of [
     assert.deepEqual(calls.failures, []);
     assert.equal(calls.comments.length, 1);
     assert.match(calls.comments[0].body, /First finding\nSecond finding/);
+    if (provider === 'anthropic') {
+      assert.match(calls.comments[0].body, /Second finding\nThird finding/);
+      assert.doesNotMatch(calls.comments[0].body, /Source excerpt/);
+    }
     assert.doesNotMatch(calls.comments[0].body, /Internal reasoning/);
   });
 }

@@ -150,6 +150,7 @@ async function callLlm(auditData, provider, apiKey, model) {
   const unexpectedRole = (message, expected) => message?.role !== undefined && message.role !== expected;
   // The request asks for one result; an explicit index must identify that result.
   const unexpectedIndex = result => result?.index !== undefined && result.index !== 0;
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
   if (cleanProvider === "gemini") {
     // Exactly one result is requested; do not silently select from ambiguous responses.
@@ -158,7 +159,6 @@ async function callLlm(auditData, provider, apiKey, model) {
     }
     const candidate = data?.candidates?.[0];
     // Missing feedback is allowed; malformed or blocking feedback is not evidence of success.
-    const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
     const invalidSafetyRatings = ratings => ratings !== undefined && (!Array.isArray(ratings) ||
       ratings.some(rating => !isRecord(rating) || (Object.hasOwn(rating, 'blocked') && rating.blocked !== false)));
     const feedback = data.promptFeedback;
@@ -195,7 +195,9 @@ async function callLlm(auditData, provider, apiKey, model) {
       typeof block?.type !== 'string' || !Object.hasOwn(blockFields, block.type) ||
       Object.keys(block).some(key => !blockFields[block.type].includes(key)) ||
       block.error != null ||
-      (block.type === 'text' && typeof block.text !== 'string') ||
+      (block.type === 'text' && (typeof block.text !== 'string' ||
+        (block.citations != null && (!Array.isArray(block.citations) ||
+          block.citations.some(citation => !isRecord(citation)))))) ||
       (block.type === 'thinking' && (typeof block.thinking !== 'string' ||
         (Object.hasOwn(block, 'signature') && typeof block.signature !== 'string'))) ||
       (block.type === 'redacted_thinking' && typeof block.data !== 'string'))) {
