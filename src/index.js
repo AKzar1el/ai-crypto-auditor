@@ -310,9 +310,9 @@ function compileExclusions(patternsStr) {
 }
 
 function formatFilename(filename) {
-  // PR filenames are untrusted; keep workflow commands and Markdown delimiters literal.
-  return filename.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Bidi_Control}`\\]|::|##\[/gu,
-    value => Array.from(value, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+  // Keep invisible formatting, workflow commands and Markdown delimiters visible.
+  return filename.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Bidi_Control}\p{Default_Ignorable_Code_Point}`\\]|::|##\[/gu,
+    value => value.split('').map(char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
 function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceBytes) {

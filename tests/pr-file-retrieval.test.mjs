@@ -862,6 +862,27 @@ test('escapes all Unicode bidi controls in filenames while preserving the origin
   assert.doesNotMatch(calls.info.join(' '), /\p{Bidi_Control}/u);
 });
 
+test('escapes invisible filename formatting without changing Git paths or conflating distinct names', async () => {
+  const filename = 'contracts/Token\u200b\u00ad\u{e0100}.sol';
+  const plain = 'contracts/Token.sol';
+  const excluded = 'vendor/Token\u200d.sol';
+  const { calls } = await runAction([
+    { filename, status: 'modified' },
+    { filename: plain, status: 'modified' },
+    { filename: excluded, status: 'modified' },
+  ], 'vendor/*');
+  const displayName = 'contracts/Token\\u200b\\u00ad\\udb40\\udd00.sol';
+  assert.deepEqual(calls.content.map(({ path }) => path), [filename, plain]);
+  assert.deepEqual(calls.failures, []);
+  assert.equal(calls.comments.length, 2);
+  assert.ok(calls.info.includes('Auditing ' + displayName + ' using openai...'));
+  assert.ok(calls.info.includes('Skipping excluded file: vendor/Token\\u200d.sol'));
+  assert.ok(calls.comments[0].body.includes('Report for `' + displayName + '`'));
+  assert.ok(calls.comments[1].body.includes('Report for `' + plain + '`'));
+  assert.equal(JSON.parse(JSON.parse(calls.fetch[0].options.body).messages[1].content).filename, displayName);
+  assert.doesNotMatch(calls.info.join(' '), /\p{Default_Ignorable_Code_Point}/u);
+});
+
 test('exclusion globs match whole paths or basenames without interpreting regex syntax', async () => {
   const excluded = [
     'contracts/Token[1].sol',
