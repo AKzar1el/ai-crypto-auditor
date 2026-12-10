@@ -160,6 +160,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'gemini-api-key': faults.legacyApiKey ?? '',
     'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
+    'include-paths': faults.includePaths ?? '',
     'model': faults.model ?? '',
     'gemini-model': faults.legacyModel ?? '',
     'max-source-bytes': faults.maxSourceBytes ?? '',
@@ -192,6 +193,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
       payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
     getOctokit(token) {
+      assert.ok(!faults.invalidExclusions, 'Invalid path filters must not initialize a client');
       assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
       assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
       assert.ok(!faults.invalidTotalSourceLimit, 'Invalid total source limit must not initialize a client');
@@ -817,6 +819,53 @@ test('removed, excluded, and unsupported files are skipped before retrieval or a
   assert.ok(calls.info.includes('Skipping excluded file: contracts/Generated.sol'));
   assert.ok(calls.info.includes('Audit coverage: 0 reported, 0 failed, 4 skipped, 4 changed files.'));
 });
+
+test('include-paths narrows retrieval, provider calls, and eligible-file limits while exclusions win', async () => {
+  const audited = ['contracts/approved/Vault.sol', 'scripts/Token1.py'];
+  const { calls, code } = await runAction([
+    ...audited.map(filename => ({ filename, status: 'modified' })),
+    { filename: 'contracts/approved/nested/Generated.sol', status: 'modified' },
+    { filename: 'scripts/Token12.py', status: 'modified' },
+    { filename: 'contracts/Approved/Upper.sol', status: 'modified' },
+    { filename: 'docs/README.md', status: 'modified' },
+    { filename: 'contracts/approved/Removed.sol', status: 'removed' },
+    { filename: 'outside/offline-api-key.sol', status: 'modified' },
+  ], 'Generated.sol', { includePaths: ' contracts/approved/*, Token?.py ', maxAuditFiles: '2' });
+  assert.deepEqual(calls.content.map(({ path }) => path), audited);
+  assert.equal(calls.fetch.length, 2);
+  assert.equal(calls.comments.length, 2);
+  assert.equal(calls.info.some(message => message.includes('offline-api-key')), false);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.changedFiles, coverage.eligibleFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [8, 2, 2, 0, 6]);
+  assert.deepEqual(coverage.skippedByReason, { removed: 1, unsupported: 1, excluded: 4 });
+  assert.deepEqual(coverage.providerUsage, { requestsAttempted: 2, sourceBytesAttempted: 2 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null });
+});
+
+test('a configured include-paths filter matching no files emits verified zero eligible coverage', async () => {
+  const { calls } = await runAction([
+    { filename: 'scripts/Bot.py', status: 'modified' },
+    { filename: 'contracts/Removed.sol', status: 'removed' },
+  ], '', { includePaths: 'contracts/approved/*' });
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.failures, []);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.eligibleFiles, coverage.reportedFiles, coverage.skippedFiles], [0, 0, 2]);
+  assert.deepEqual(coverage.skippedByReason, { removed: 1, unsupported: 0, excluded: 1 });
+  assert.ok(calls.summaries[0].includes('No eligible files'));
+});
+
+for (const includePaths of [' ', ',', './contracts/*', 'contracts/../*', 'contracts/\u0000*', 'contracts/*,private//*.sol']) {
+  test('invalid include-paths fail before API access: ' + JSON.stringify(includePaths), async () => {
+    const { calls } = await runAction([{ filename: 'contracts/Vault.sol', status: 'modified' }], '', { includePaths, invalidExclusions: true });
+    assert.match(calls.failures[0], /^Invalid include-paths\./);
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.content, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.outputs, []);
+  });
+}
 
 test('audits mixed-case supported extensions while preserving case-sensitive exclusions', async () => {
   const audited = ['contracts/Vault.SOL', 'scripts/Bot.Ts', 'scripts/Bot.PY', 'contracts/Excluded.SOL'];

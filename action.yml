@@ -19,6 +19,10 @@ inputs:
     description: 'The LLM provider to use (gemini, openai, anthropic, deepseek, groq, openrouter)'
     required: false
     default: 'gemini'
+  include-paths:
+    description: 'Optional comma-separated glob patterns limiting audits to matching supported files; exclude-paths still takes precedence'
+    required: false
+    default: ''
   exclude-paths:
     description: 'Comma-separated glob patterns of files to exclude from audit (e.g. *.lock,*.json)'
     required: false

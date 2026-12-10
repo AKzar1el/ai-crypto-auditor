@@ -282,7 +282,7 @@ function matchesGlob(chars, tokens) {
   return j === tokens.length;
 }
 
-function compileExclusions(patternsStr) {
+function compilePathPatterns(patternsStr, inputName) {
   const literalPaths = new Set();
   const literalNames = new Set();
   const pathGlobs = [];
@@ -293,10 +293,10 @@ function compileExclusions(patternsStr) {
     const pattern = raw.trim();
     if (!pattern) continue;
     // These patterns cannot match any valid repository-relative Git path.
-    // Fail closed rather than silently disclosing files meant to be excluded.
+    // Fail closed rather than silently changing the intended source scope.
     if (!pattern.isWellFormed() || pattern.includes('\0') ||
         pattern.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
-      throw new Error('Invalid exclude-paths. Use well-formed repository-relative patterns without empty, dot, or dot-dot segments or NUL characters.');
+      throw new Error('Invalid ' + inputName + '. Use well-formed repository-relative patterns without empty, dot, or dot-dot segments or NUL characters.');
     }
     const fullPath = pattern.includes('/');
     if (pattern.includes('*') || pattern.includes('?')) {
@@ -315,9 +315,10 @@ function compileExclusions(patternsStr) {
       (fullPath ? literalPaths : literalNames).add(pattern);
     }
   }
-  // Only an actually empty input intentionally disables exclusions.
+  // Only an actually empty input intentionally disables a path filter.
   if (patternsStr && !literalPaths.size && !literalNames.size && !pathGlobs.length && !nameGlobs.length) {
-    throw new Error('Invalid exclude-paths. Specify at least one exclusion pattern or leave the input empty.');
+    const patternType = inputName === 'exclude-paths' ? 'exclusion' : 'inclusion';
+    throw new Error('Invalid ' + inputName + '. Specify at least one ' + patternType + ' pattern or leave the input empty.');
   }
   return filename => {
     if (literalPaths.has(filename)) return true;
@@ -467,7 +468,9 @@ async function run() {
     const configuredCredentials = [apiKey, githubToken, legacyApiKey].filter(Boolean);
     const containsConfiguredCredential = text => configuredCredentials.some(secret => text.includes(secret));
 
-    const shouldExclude = compileExclusions(core.getInput('exclude-paths', { trimWhitespace: false }));
+    const shouldExclude = compilePathPatterns(core.getInput('exclude-paths', { trimWhitespace: false }), 'exclude-paths');
+    const rawIncludePaths = core.getInput('include-paths', { trimWhitespace: false });
+    const shouldInclude = rawIncludePaths ? compilePathPatterns(rawIncludePaths, 'include-paths') : () => true;
     // Only an actually empty input disables a limit; whitespace alone is invalid.
     const rawMaxSourceBytes = core.getInput('max-source-bytes', { trimWhitespace: false });
     const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
@@ -576,7 +579,8 @@ async function run() {
         } else if (!auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase())) {
           skippedByReason.unsupported++;
         } else {
-          const excluded = shouldExclude(file.filename);
+          // Both filters narrow eligibility; an explicit exclusion always wins.
+          const excluded = shouldExclude(file.filename) || !shouldInclude(file.filename);
           auditCandidates.push({ filename: file.filename, sha: file.sha, excluded });
           if (excluded) skippedByReason.excluded++;
           else eligibleCount++;
