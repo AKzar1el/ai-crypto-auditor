@@ -1390,6 +1390,7 @@ for (const [name, publicationOverride] of [
   ['matching body', ({ body }) => ({ status: 201, data: { id: 1, body } })],
   ['normalized CRLF', ({ body }) => ({ status: 201, data: { id: 1, body: body.replace(/\r\n/g, '\n') } })],
   ['matching issue URL', ({ body }) => ({ status: 201, data: { id: 1, body, issue_url: 'https://api.github.com/repos/TEST-OWNER/Test-Repo/issues/42' } })],
+  ['matching comment URL', ({ body }) => ({ status: 201, data: { id: 1, body, url: 'https://api.github.com/repos/TEST-OWNER/Test-Repo/issues/comments/1' } })],
 ]) {
   test(`counts a confirmed report publication (${name})`, async () => {
     const { calls } = await runAction([{ filename: 'contracts/First.sol', status: 'modified' }], '', {
@@ -1404,10 +1405,10 @@ for (const [name, publicationOverride] of [
   });
 }
 
-test('accepts a matching GitHub Enterprise issue URL with an API path prefix', async () => {
+test('accepts matching GitHub Enterprise issue and comment URLs with an API path prefix', async () => {
   const { calls } = await runAction([{ filename: 'contracts/First.sol', status: 'modified' }], '', {
     apiUrl: 'https://github.example.com/api/v3/',
-    publicationOverride: ({ body }) => ({ status: 201, data: { id: 1, body, issue_url: 'https://github.example.com/api/v3/repos/test-owner/test-repo/issues/42' } }),
+    publicationOverride: ({ body }) => ({ status: 201, data: { id: 1, body, issue_url: 'https://github.example.com/api/v3/repos/test-owner/test-repo/issues/42', url: 'https://github.example.com/api/v3/repos/test-owner/test-repo/issues/comments/1' } }),
   });
   assert.deepEqual(calls.errors, []);
   assert.deepEqual(calls.failures, []);
@@ -1446,6 +1447,12 @@ for (const [name, response] of [
   ['different issue host', { status: 201, data: { id: 1, issue_url: 'https://other.example/repos/test-owner/test-repo/issues/42' } }],
   ['null issue URL', { status: 201, data: { id: 1, issue_url: null } }],
   ['malformed issue URL', { status: 201, data: { id: 1, issue_url: {} } }],
+  ['different comment ID in URL', { status: 201, data: { id: 1, url: 'https://api.github.com/repos/test-owner/test-repo/issues/comments/42' } }],
+  ['different comment repository', { status: 201, data: { id: 1, url: 'https://api.github.com/repos/test-owner/other-repo/issues/comments/1' } }],
+  ['different comment host', { status: 201, data: { id: 1, url: 'https://other.example/repos/test-owner/test-repo/issues/comments/1' } }],
+  ['null comment URL', { status: 201, data: { id: 1, url: null } }],
+  ['malformed comment URL', { status: 201, data: { id: 1, url: {} } }],
+  ['contradictory comment URL despite matching issue URL', { status: 201, data: { id: 1, issue_url: 'https://api.github.com/repos/test-owner/test-repo/issues/42', url: 'https://api.github.com/repos/test-owner/test-repo/issues/comments/2' } }],
 ]) {
   test(`does not count an unconfirmed report publication (${name})`, async () => {
     const { calls, headSha, baseSha } = await runAction([

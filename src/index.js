@@ -699,16 +699,20 @@ ${auditReport}
 
         // A resolved request alone is not proof of comment creation. Do not retry an ambiguous write.
         const commentId = publication?.data?.id;
-        const issueUrlPrefix = `${(context.apiUrl || 'https://api.github.com').replace(/\/+$/, '')}/repos/`;
+        const apiRepoPrefix = `${(context.apiUrl || 'https://api.github.com').replace(/\/+$/, '')}/repos/`;
         const issuePath = `${owner}/${repo}/issues/${prNumber}`.toLowerCase();
+        const commentPath = Number.isSafeInteger(commentId) ? `${owner}/${repo}/issues/comments/${commentId}`.toLowerCase() : null;
         const issueUrl = publication?.data?.issue_url;
+        const commentUrl = publication?.data?.url;
         // Some responses omit the body; an explicitly returned body must confirm
         // the submitted report, allowing only CRLF-to-LF normalization.
         if (publication?.status !== 201 || !Number.isSafeInteger(commentId) || commentId <= 0 ||
             confirmedCommentIds.has(commentId) ||
             // GitHub repository names are case-insensitive; the API host and prefix must match.
             (Object.hasOwn(publication.data, 'issue_url') && (typeof issueUrl !== 'string' ||
-              !issueUrl.startsWith(issueUrlPrefix) || issueUrl.slice(issueUrlPrefix.length).toLowerCase() !== issuePath)) ||
+              !issueUrl.startsWith(apiRepoPrefix) || issueUrl.slice(apiRepoPrefix.length).toLowerCase() !== issuePath)) ||
+            (Object.hasOwn(publication.data, 'url') && (typeof commentUrl !== 'string' ||
+              !commentUrl.startsWith(apiRepoPrefix) || commentUrl.slice(apiRepoPrefix.length).toLowerCase() !== commentPath)) ||
             (Object.hasOwn(publication.data, 'body') && (typeof publication.data.body !== 'string' ||
               publication.data.body.replace(/\r\n/g, '\n') !== commentBody.replace(/\r\n/g, '\n')))) {
           throw new Error('GitHub did not confirm report publication.');
