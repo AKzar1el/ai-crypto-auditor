@@ -161,6 +161,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
     'include-paths': faults.includePaths ?? '',
+    'require-eligible-files': faults.requireEligibleFiles ?? '',
     'model': faults.model ?? '',
     'gemini-model': faults.legacyModel ?? '',
     'max-source-bytes': faults.maxSourceBytes ?? '',
@@ -194,6 +195,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     },
     getOctokit(token) {
       assert.ok(!faults.invalidExclusions, 'Invalid path filters must not initialize a client');
+      assert.ok(!faults.invalidEligibilityPolicy, 'Invalid eligibility policy must not initialize a client');
       assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
       assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
       assert.ok(!faults.invalidTotalSourceLimit, 'Invalid total source limit must not initialize a client');
@@ -299,8 +301,8 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit || faults.invalidExclusions) return { calls: recorded };
-  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !('publicationOverride' in faults)) {
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit || faults.invalidExclusions || faults.invalidEligibilityPolicy) return { calls: recorded };
+  if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !faults.expectEmptyScopeFailure && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
   }
@@ -855,6 +857,56 @@ test('a configured include-paths filter matching no files emits verified zero el
   assert.deepEqual(coverage.skippedByReason, { removed: 1, unsupported: 0, excluded: 1 });
   assert.ok(calls.summaries[0].includes('No eligible files'));
 });
+
+test('required eligibility rejects zero scope after verified coverage without source or provider access', async () => {
+  const { calls } = await runAction([
+    { filename: 'contracts/Excluded.sol', status: 'modified' },
+    { filename: 'scripts/Bot.py', status: 'modified' },
+    { filename: 'contracts/Removed.sol', status: 'removed' },
+    { filename: 'docs/README.md', status: 'modified' },
+  ], 'Excluded.sol', { includePaths: 'contracts/*', requireEligibleFiles: ' TRUE ', expectEmptyScopeFailure: true });
+  assert.deepEqual(calls.content, []);
+  assert.deepEqual(calls.fetch, []);
+  assert.deepEqual(calls.comments, []);
+  assert.equal(calls.snapshots.length, 3);
+  assert.match(calls.failures[0], /No eligible files matched.*require-eligible-files/);
+  assert.equal(calls.outputs.length, 1);
+  const coverage = JSON.parse(calls.outputs[0].value);
+  assert.deepEqual([coverage.eligibleFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [0, 0, 0, 4]);
+  assert.deepEqual(coverage.skippedByReason, { removed: 1, unsupported: 1, excluded: 2 });
+  assert.equal(coverage.providerUsage.requestsAttempted, 0);
+  assert.ok(calls.summaries[0].includes('require-eligible-files policy failed'));
+});
+
+test('required eligibility rejects an empty PR but an explicitly disabled policy accepts it', async () => {
+  const enabled = await runAction([], '', { requireEligibleFiles: 'true', expectEmptyScopeFailure: true });
+  const disabled = await runAction([], '', { requireEligibleFiles: 'false' });
+  assert.match(enabled.calls.failures[0], /No eligible files matched/);
+  assert.deepEqual(disabled.calls.failures, []);
+  assert.deepEqual(enabled.calls.outputs, disabled.calls.outputs);
+  assert.deepEqual(enabled.calls.fetch, []);
+  assert.deepEqual(disabled.calls.fetch, []);
+});
+
+test('required eligibility succeeds with a report and preserves existing file-audit failure behavior', async () => {
+  const files = [{ filename: 'contracts/Vault.sol', status: 'modified' }];
+  const success = await runAction(files, '', { requireEligibleFiles: 'true' });
+  const failed = await runAction(files, '', { requireEligibleFiles: 'true', providerFailure: true });
+  assert.deepEqual(success.calls.failures, []);
+  assert.equal(success.calls.comments.length, 1);
+  assert.match(failed.calls.failures[0], /1 file audit\(s\) failed/);
+  assert.equal(JSON.parse(failed.calls.outputs[0].value).failedFiles, 1);
+});
+
+for (const requireEligibleFiles of [' ', 'yes', '1', 'tru', 'false true']) {
+  test('invalid require-eligible-files fails before API access: ' + JSON.stringify(requireEligibleFiles), async () => {
+    const { calls } = await runAction([], '', { requireEligibleFiles, invalidEligibilityPolicy: true });
+    assert.deepEqual(calls.failures, ['Invalid require-eligible-files. Specify true or false.']);
+    assert.deepEqual(calls.snapshots, []);
+    assert.deepEqual(calls.fetch, []);
+    assert.deepEqual(calls.outputs, []);
+  });
+}
 
 for (const includePaths of [' ', ',', './contracts/*', 'contracts/../*', 'contracts/\u0000*', 'contracts/*,private//*.sol']) {
   test('invalid include-paths fail before API access: ' + JSON.stringify(includePaths), async () => {

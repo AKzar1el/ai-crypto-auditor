@@ -27,6 +27,10 @@ inputs:
     description: 'Comma-separated glob patterns of files to exclude from audit (e.g. *.lock,*.json)'
     required: false
     default: ''
+  require-eligible-files:
+    description: 'Fail after verified coverage if no changed files are eligible for audit; defaults to false'
+    required: false
+    default: 'false'
   max-source-bytes:
     description: 'Optional positive maximum UTF-8 source bytes per file; oversized files fail without contacting the LLM'
     required: false

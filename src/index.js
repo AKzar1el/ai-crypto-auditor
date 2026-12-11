@@ -471,6 +471,12 @@ async function run() {
     const shouldExclude = compilePathPatterns(core.getInput('exclude-paths', { trimWhitespace: false }), 'exclude-paths');
     const rawIncludePaths = core.getInput('include-paths', { trimWhitespace: false });
     const shouldInclude = rawIncludePaths ? compilePathPatterns(rawIncludePaths, 'include-paths') : () => true;
+    const rawRequireEligibleFiles = core.getInput('require-eligible-files', { trimWhitespace: false });
+    const eligibilityPolicy = rawRequireEligibleFiles.trim().toLowerCase();
+    if (rawRequireEligibleFiles && eligibilityPolicy !== 'true' && eligibilityPolicy !== 'false') {
+      throw new Error('Invalid require-eligible-files. Specify true or false.');
+    }
+    const requireEligibleFiles = eligibilityPolicy === 'true';
     // Only an actually empty input disables a limit; whitespace alone is invalid.
     const rawMaxSourceBytes = core.getInput('max-source-bytes', { trimWhitespace: false });
     const maxSourceBytes = rawMaxSourceBytes ? Number(rawMaxSourceBytes) : null;
@@ -765,12 +771,15 @@ ${auditReport}
       providerUsage: { requestsAttempted, sourceBytesAttempted, sourceByteLimit, remainingSourceBytes }
     };
     core.setOutput('audit-coverage', JSON.stringify(coverage));
+    const emptyScopeRejected = requireEligibleFiles && eligibleCount === 0;
     // The job summary is a human-readable view of the same verified counts, not a second audit.
     if (process.env.GITHUB_STEP_SUMMARY) {
       const status = failedAudits > 0
         ? 'Incomplete audit: see the job errors for failed files.'
         : eligibleCount === 0
-          ? 'No eligible files: no audit reports were published.'
+          ? emptyScopeRejected
+            ? 'No eligible files: require-eligible-files policy failed. Review the changed files and path filters.'
+            : 'No eligible files: no audit reports were published.'
           : 'All eligible files reported.';
       const markdown = [
         '## AI Crypto Auditor - verified coverage',
@@ -814,6 +823,8 @@ ${auditReport}
     }
     if (failedAudits > 0) {
       core.setFailed(`${failedAudits} file audit(s) failed. See errors above for details.`);
+    } else if (emptyScopeRejected) {
+      core.setFailed('No eligible files matched the configured audit scope (require-eligible-files is enabled). Review the changed files and path filters.');
     }
 
   } catch (error) {
