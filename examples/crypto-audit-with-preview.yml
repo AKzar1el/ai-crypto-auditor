@@ -1,0 +1,67 @@
+# Copy to .github/workflows/crypto-audit.yml in the repository to audit.
+# Review the approved paths and limits before enabling the provider-backed job.
+name: AI Crypto Audit with Scope Preview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+env:
+  AUDIT_INCLUDE_PATHS: 'contracts/approved/*,scripts/trading/*'
+  AUDIT_EXCLUDE_PATHS: 'Generated.sol'
+  AUDIT_MAX_FILES: '25'
+  AUDIT_MAX_SOURCE_BYTES: '65536'
+  AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144'
+  AUDIT_REQUIRE_ELIGIBLE_FILES: 'false'
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.preview.outputs.audit-plan }}
+    steps:
+      - name: Preview audit scope
+        id: preview
+        uses: AKzar1el/ai-crypto-auditor@91c7bed55fdf307766e16ecb8a3218b5e4d964e9
+        with:
+          scope-preview: 'true'
+          include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
+          exclude-paths: ${{ env.AUDIT_EXCLUDE_PATHS }}
+          max-audit-files: ${{ env.AUDIT_MAX_FILES }}
+          max-source-bytes: ${{ env.AUDIT_MAX_SOURCE_BYTES }}
+          max-total-source-bytes: ${{ env.AUDIT_MAX_TOTAL_SOURCE_BYTES }}
+          require-eligible-files: ${{ env.AUDIT_REQUIRE_ELIGIBLE_FILES }}
+      - name: Require verified scope output
+        if: steps.preview.outputs.audit-plan == ''
+        run: exit 1
+
+  audit:
+    needs: scope
+    # Do not expose provider credentials to fork or Dependabot pull requests.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      needs.scope.outputs.plan != '' &&
+      fromJSON(needs.scope.outputs.plan).eligibleFiles > 0
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Run AI audit
+        id: audit
+        uses: AKzar1el/ai-crypto-auditor@91c7bed55fdf307766e16ecb8a3218b5e4d964e9
+        with:
+          api-provider: gemini
+          api-key: ${{ secrets.GEMINI_API_KEY }}
+          model: ${{ vars.GEMINI_MODEL }}
+          include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
+          exclude-paths: ${{ env.AUDIT_EXCLUDE_PATHS }}
+          max-audit-files: ${{ env.AUDIT_MAX_FILES }}
+          max-source-bytes: ${{ env.AUDIT_MAX_SOURCE_BYTES }}
+          max-total-source-bytes: ${{ env.AUDIT_MAX_TOTAL_SOURCE_BYTES }}
+          require-eligible-files: ${{ env.AUDIT_REQUIRE_ELIGIBLE_FILES }}

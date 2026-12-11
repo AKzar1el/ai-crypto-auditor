@@ -188,7 +188,16 @@ The preview validates the current PR head/base and complete changed-file listing
 
 The `audit-plan` JSON output contains `headSha`, `baseSha`, `changedFiles`, `eligibleFiles`, `skippedFiles`, `skippedByReason`, `maxAuditFiles`, `maxSourceBytes`, `maxTotalSourceBytes`, `requireEligibleFiles`, and `scopeAccepted`. The step fails when the configured file-count limit is exceeded or the required-eligibility policy rejects an empty scope, while still emitting the verified plan. Invalid configuration, incomplete listings, or revision drift leave the output unset. Configured byte limits are displayed but not evaluated because no full source blobs are retrieved. The preview does not validate provider configuration or file blob identity and does not produce `audit-coverage` or certify that any file has been audited. Disable `scope-preview` (the default) and configure your provider to run the actual audit. Keep preview-only steps separate from required audit coverage checks.
 
+### Copy-ready preview and audit workflow
+
+For a complete two-job setup, copy [`examples/crypto-audit-with-preview.yml`](examples/crypto-audit-with-preview.yml) to `.github/workflows/crypto-audit.yml` in your repository. Review the approved path filters and source limits in its shared `env` section, then configure the Gemini secret and model variable described above. Both jobs use the same reviewed action commit and scope configuration; update both pinned references together when upgrading.
+
+The read-only `scope` job runs first, including on fork PRs when allowed by repository workflow policy. It needs no provider credential and performs no full-source retrieval or comment publication. A rejected or missing plan prevents the dependent audit job from running. The `audit` job only runs for same-repository, non-Dependabot PRs with a successful preview and at least one eligible file. Only that job receives the provider credential and write permission for PR comments. Neither job checks out or executes PR code.
+
+The example's default permits documentation-only PRs: they get a verified zero-eligible preview and a skipped audit. Set `AUDIT_REQUIRE_ELIGIBLE_FILES` to `'true'` if every PR in this workflow is expected to contain eligible source. A preview, skipped audit, or successful audit publication does not certify vulnerability-free code; do not treat a skipped job or the preview check as proof of completed security review. Consult the audit job's verified coverage and report comments for the actual result.
+
 ## Contributing
+
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
 Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and a synthetic provider response. They verify accepted and rejected scope previews and confirmed audit coverage without real credentials, source disclosure or paid API calls. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
