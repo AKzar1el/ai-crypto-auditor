@@ -49,6 +49,14 @@ function runGate(overrides = {}) {
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
+test('copy-ready workflow isolates superseded runs by workflow and PR and uses matching immutable action pins', () => {
+  assert.match(workflow, /^concurrency:\n  group: ai-crypto-audit-\$\{\{ github\.workflow \}\}-pr-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
+  const pins = [...workflow.matchAll(/uses: AKzar1el\/ai-crypto-auditor@([^\s]+)/g)].map(match => match[1]);
+  assert.equal(pins.length, 2);
+  assert.match(pins[0], /^[0-9a-f]{40}$/);
+  assert.equal(pins[0], pins[1]);
+});
+
 test('copy-ready coverage gate runs regardless of dependency results and needs no credentials', () => {
   assert.match(workflow, /\n    outputs:\n      coverage: \$\{\{ steps\.audit\.outputs\.audit-coverage \}\}/);
   assert.match(gate, /name: Verify audit coverage/);

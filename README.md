@@ -147,6 +147,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: ai-crypto-audit-${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   audit:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
@@ -190,7 +194,9 @@ The `audit-plan` JSON output contains `headSha`, `baseSha`, `changedFiles`, `eli
 
 ### Copy-ready preview and audit workflow
 
-For a complete three-job setup, copy [`examples/crypto-audit-with-preview.yml`](examples/crypto-audit-with-preview.yml) to `.github/workflows/crypto-audit.yml` in your repository. Review the approved path filters and source limits in its shared `env` section, then configure the Gemini secret and model variable described above. The preview and audit jobs use the same reviewed action commit and scope configuration; update both pinned references together when upgrading.
+For a complete three-job setup, copy [`examples/crypto-audit-with-preview.yml`](examples/crypto-audit-with-preview.yml) to `.github/workflows/crypto-audit.yml` in your repository. Review the approved path filters and source limits in its shared `env` section, then configure the Gemini secret and model variable described above. The preview and audit jobs use the same reviewed action commit and scope configuration; update both pinned references together when upgrading. The pinned revision includes links from each report to its audited source revision.
+
+Both workflow examples group runs by workflow and pull request number and cancel superseded runs when another run enters that group. This reduces redundant work on rapidly updated PRs without cancelling unrelated PRs in the same workflow. Cancellation cannot undo an already submitted provider request or published comment, and a cancelled run is not verified coverage. Review the latest run for the current PR revision.
 
 The read-only `scope` job runs first, including on fork PRs when allowed by repository workflow policy. It needs no provider credential and performs no full-source retrieval or comment publication. A rejected or missing plan prevents the dependent audit job from running. The `audit` job only runs for same-repository, non-Dependabot PRs with a successful preview and at least one eligible file. Only that job receives the provider credential and write permission for PR comments. None of the jobs checks out or executes PR code.
 
