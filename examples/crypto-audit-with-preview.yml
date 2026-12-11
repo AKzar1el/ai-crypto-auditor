@@ -51,6 +51,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      coverage: ${{ steps.audit.outputs.audit-coverage }}
     steps:
       - name: Run AI audit
         id: audit
@@ -65,3 +67,73 @@ jobs:
           max-source-bytes: ${{ env.AUDIT_MAX_SOURCE_BYTES }}
           max-total-source-bytes: ${{ env.AUDIT_MAX_TOTAL_SOURCE_BYTES }}
           require-eligible-files: ${{ env.AUDIT_REQUIRE_ELIGIBLE_FILES }}
+
+  coverage:
+    name: Verify audit coverage
+    needs: [scope, audit]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify scope and audit outputs
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          AUDIT_PLAN: ${{ needs.scope.outputs.plan }}
+          AUDIT_COVERAGE: ${{ needs.audit.outputs.coverage }}
+        run: |
+          node <<'AUDIT_COVERAGE_JS'
+          const env = process.env;
+          const fail = message => {
+            console.error('Audit coverage gate failed: ' + message);
+            process.exit(1);
+          };
+          const parse = (value, label) => {
+            try { return JSON.parse(value); }
+            catch { fail('Missing or malformed ' + label + '.'); }
+          };
+          const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+          const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 3000;
+          const countKeys = ['changedFiles', 'eligibleFiles', 'skippedFiles'];
+          const skipKeys = ['removed', 'unsupported', 'excluded'];
+          const isScope = value => isObject(value)
+            && value.headSha === env.EXPECTED_HEAD && value.baseSha === env.EXPECTED_BASE
+            && countKeys.every(key => isCount(value[key]))
+            && value.eligibleFiles + value.skippedFiles === value.changedFiles
+            && isObject(value.skippedByReason)
+            && skipKeys.every(key => isCount(value.skippedByReason[key]))
+            && skipKeys.reduce((total, key) => total + value.skippedByReason[key], 0) === value.skippedFiles;
+
+          if (env.SCOPE_RESULT !== 'success') fail('Scope preview did not succeed.');
+          if (!/^[0-9a-f]{40}$/.test(env.EXPECTED_HEAD) || !/^[0-9a-f]{40}$/.test(env.EXPECTED_BASE)) {
+            fail('Invalid pull request revision metadata.');
+          }
+          const plan = parse(env.AUDIT_PLAN, 'scope plan');
+          if (!isScope(plan) || plan.scopeAccepted !== true || typeof plan.requireEligibleFiles !== 'boolean') {
+            fail('Scope plan was rejected, inconsistent, or did not match the pull request revision.');
+          }
+
+          if (plan.eligibleFiles === 0) {
+            if (plan.requireEligibleFiles || env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
+              fail('Unexpected audit outcome for a zero-eligible scope.');
+            }
+            console.log('No eligible files; no audit performed. This is not a security pass.');
+          } else {
+            if (env.AUDIT_RESULT !== 'success') {
+              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.');
+            }
+            const coverage = parse(env.AUDIT_COVERAGE, 'audit coverage');
+            if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])
+                || !skipKeys.every(key => coverage.skippedByReason[key] === plan.skippedByReason[key])) {
+              fail('Audit coverage did not match the verified scope and revision.');
+            }
+            if (coverage.reportedFiles !== plan.eligibleFiles || coverage.failedFiles !== 0
+                || !isObject(coverage.failedByStage)
+                || !['preProvider', 'provider', 'publication'].every(key => coverage.failedByStage[key] === 0)) {
+              fail('Not every eligible file received a confirmed report.');
+            }
+            console.log('All eligible files received confirmed reports. This is not a security pass; review the findings.');
+          }
+          AUDIT_COVERAGE_JS

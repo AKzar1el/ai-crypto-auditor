@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const gate = workflow.split('\n  coverage:\n')[1] || '';
+const script = gate.match(/^          node <<'AUDIT_COVERAGE_JS'\n([\s\S]*?)^          AUDIT_COVERAGE_JS$/m)?.[1];
+const headSha = 'a'.repeat(40);
+const baseSha = 'b'.repeat(40);
+const counts = {
+  headSha, baseSha, changedFiles: 4, eligibleFiles: 1, skippedFiles: 3,
+  skippedByReason: { removed: 1, unsupported: 1, excluded: 1 },
+};
+const plan = {
+  ...counts, requireEligibleFiles: false, scopeAccepted: true,
+  maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144,
+};
+const coverage = {
+  ...counts, reportedFiles: 1, failedFiles: 0,
+  failedByStage: { preProvider: 0, provider: 0, publication: 0 },
+  providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 100, sourceByteLimit: 262144, remainingSourceBytes: 262044 },
+};
+const emptyPlan = {
+  ...plan, eligibleFiles: 0, skippedFiles: 4,
+  skippedByReason: { removed: 1, unsupported: 2, excluded: 1 },
+};
+
+function runGate(overrides = {}) {
+  assert.ok(script, 'The copy-ready workflow must include the executable coverage gate');
+  const result = spawnSync(process.execPath, ['-'], {
+    input: script.replace(/^ {10}/gm, ''),
+    env: {
+      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      EXPECTED_HEAD: headSha,
+      EXPECTED_BASE: baseSha,
+      SCOPE_RESULT: 'success',
+      AUDIT_RESULT: 'success',
+      AUDIT_PLAN: JSON.stringify(plan),
+      AUDIT_COVERAGE: JSON.stringify(coverage),
+      ...overrides,
+    },
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+test('copy-ready coverage gate runs regardless of dependency results and needs no credentials', () => {
+  assert.match(workflow, /\n    outputs:\n      coverage: \$\{\{ steps\.audit\.outputs\.audit-coverage \}\}/);
+  assert.match(gate, /name: Verify audit coverage/);
+  assert.match(gate, /needs: \[scope, audit\]/);
+  assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(gate, /permissions: \{\}/);
+  for (const [name, expression] of Object.entries({
+    EXPECTED_HEAD: 'github.event.pull_request.head.sha',
+    EXPECTED_BASE: 'github.event.pull_request.base.sha',
+    SCOPE_RESULT: 'needs.scope.result',
+    AUDIT_RESULT: 'needs.audit.result',
+    AUDIT_PLAN: 'needs.scope.outputs.plan',
+    AUDIT_COVERAGE: 'needs.audit.outputs.coverage',
+  })) {
+    assert.ok(gate.includes(name + ': ${{ ' + expression + ' }}'), name);
+  }
+  assert.doesNotMatch(gate, /secrets\.|uses:|api-key:|github-token:/);
+});
+
+test('coverage gate accepts confirmed reports for every eligible file', () => {
+  const result = runGate();
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /All eligible files received confirmed reports/);
+  assert.match(result.output, /not a security pass/);
+});
+
+test('coverage gate accepts a verified zero-eligible plan with an intentionally skipped audit', () => {
+  const result = runGate({
+    AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '',
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /No eligible files; no audit performed/);
+});
+
+const rejected = [
+  ['failed scope job', { SCOPE_RESULT: 'failure' }],
+  ['cancelled scope job', { SCOPE_RESULT: 'cancelled' }],
+  ['missing plan', { AUDIT_PLAN: '' }],
+  ['malformed plan', { AUDIT_PLAN: '{' }],
+  ['rejected scope', { AUDIT_PLAN: JSON.stringify({ ...plan, scopeAccepted: false }) }],
+  ['plan revision differs from event', { AUDIT_PLAN: JSON.stringify({ ...plan, headSha: 'c'.repeat(40) }) }],
+  ['plan count mismatch', { AUDIT_PLAN: JSON.stringify({ ...plan, changedFiles: 5 }) }],
+  ['skipped eligible audit', { AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
+  ['cancelled eligible audit', { AUDIT_RESULT: 'cancelled' }],
+  ['failed eligible audit', { AUDIT_RESULT: 'failure' }],
+  ['missing coverage on success', { AUDIT_COVERAGE: '' }],
+  ['malformed coverage on success', { AUDIT_COVERAGE: '[]' }],
+  ['coverage head differs from plan', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, headSha: 'c'.repeat(40) }) }],
+  ['coverage base differs from plan', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, baseSha: 'c'.repeat(40) }) }],
+  ['coverage count differs from plan', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, eligibleFiles: 0, skippedFiles: 4, reportedFiles: 0, skippedByReason: emptyPlan.skippedByReason }) }],
+  ['coverage skip reasons differ from plan', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, skippedByReason: { removed: 2, unsupported: 0, excluded: 1 } }) }],
+  ['partial coverage on success', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportedFiles: 0, failedFiles: 1 }) }],
+  ['required empty scope', { AUDIT_PLAN: JSON.stringify({ ...emptyPlan, requireEligibleFiles: true }), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
+  ['unexpected coverage for skipped zero scope', { AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped' }],
+];
+for (const [name, overrides] of rejected) {
+  test('coverage gate rejects ' + name, () => {
+    const result = runGate(overrides);
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /Audit coverage gate failed:/);
+  });
+}
