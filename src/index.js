@@ -340,6 +340,25 @@ function formatFilename(filename) {
     value => value.split('').map(char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
 }
 
+function repositoryWebUrl(serverUrl, owner, repo) {
+  let server;
+  try { server = new URL(serverUrl); } catch { return null; }
+  if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(server.origin) ||
+      server.username || server.password || server.pathname !== '/' || server.search || server.hash ||
+      ![owner, repo].every(part => typeof part === 'string' && /^[a-z0-9_.-]+$/i.test(part) && part !== '.' && part !== '..')) {
+    return null;
+  }
+  return `${server.origin}/${owner}/${repo}`;
+}
+
+function sourceWebUrl(repoUrl, headSha, filename) {
+  if (!repoUrl) return null;
+  // Encode individual path segments, including Markdown link delimiters.
+  const encodedPath = filename.split('/').map(segment => encodeURIComponent(segment)
+    .replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase())).join('/');
+  return `${repoUrl}/blob/${headSha}/${encodedPath}`;
+}
+
 function decodeFileContent(data, expectedSha, maxSourceBytes, remainingSourceBytes) {
   if (data?.type !== 'file' || data.encoding !== 'base64' ||
       typeof data.content !== 'string' || !Number.isSafeInteger(data.size) || data.size < 0) {
@@ -669,6 +688,7 @@ async function run() {
     let requestsAttempted = 0;
     let sourceBytesAttempted = 0;
     const confirmedCommentIds = new Set();
+    const repoWebUrl = repositoryWebUrl(context.serverUrl, owner, repo);
     let publishedSinceSnapshot = false;
     
     for (const file of auditCandidates) {
@@ -748,7 +768,7 @@ async function run() {
       await assertCurrentSnapshot();
       try {
 
-        const commentBody = `### 🛡️ AI Crypto Auditor Report for \`${displayFilename}\`
+        let commentBody = `### 🛡️ AI Crypto Auditor Report for \`${displayFilename}\`
         
 Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.
 
@@ -758,6 +778,16 @@ Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.
 
 ${auditReport}
 `;
+
+        const sourceUrl = sourceWebUrl(repoWebUrl, headSha, file.filename);
+        if (sourceUrl && !containsConfiguredCredential(sourceUrl)) {
+          const navigation = `\n\n[View audited source at this commit](${sourceUrl})`;
+          // A convenience link must not prevent an otherwise publishable report.
+          if (commentBody.length + navigation.length <= 65_536) {
+            const revisionLine = `Audited head commit: \`${headSha}\`; base commit: \`${baseSha}\`.`;
+            commentBody = commentBody.replace(revisionLine, () => revisionLine + navigation);
+          }
+        }
 
         // Bound the complete comment, including its heading and attribution.
         // Do not truncate a security audit or publish incomplete findings.
@@ -841,12 +871,8 @@ ${auditReport}
       // Use the runner's web origin, never URLs supplied by a provider or comment response.
       const reportNavigation = [];
       if (confirmedCommentIds.size > 0) {
-        let server;
-        try { server = new URL(context.serverUrl); } catch { /* No usable web origin. */ }
-        if (server && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(server.origin) &&
-            !server.username && !server.password && server.pathname === '/' && !server.search && !server.hash &&
-            [owner, repo].every(part => typeof part === 'string' && /^[a-z0-9_.-]+$/i.test(part) && part !== '.' && part !== '..')) {
-          const prUrl = `${server.origin}/${owner}/${repo}/pull/${prNumber}`;
+        if (repoWebUrl) {
+          const prUrl = `${repoWebUrl}/pull/${prNumber}`;
           const commentLinks = Array.from(confirmedCommentIds).slice(0, 50).map(id => `${prUrl}#issuecomment-${id}`);
           // Keep the summary compact and avoid publishing configured credential strings.
           if (!containsConfiguredCredential(prUrl) && commentLinks.every(url => !containsConfiguredCredential(url))) {

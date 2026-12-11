@@ -45,6 +45,7 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) chunks.push(chunk);
       const comment = JSON.parse(Buffer.concat(chunks).toString('utf8')).body;
       assert.ok(comment.includes(head) && comment.includes(previous) && comment.includes(report));
+      assert.ok(comment.includes('[View audited source at this commit](https://github.example.invalid/example/audit/blob/' + head + '/contracts/Vault.sol)'));
       body = { id: 123, issue_url: origin + repoPath + '/issues/42', url: origin + repoPath + '/issues/comments/123', body: comment };
       status = 201;
     }

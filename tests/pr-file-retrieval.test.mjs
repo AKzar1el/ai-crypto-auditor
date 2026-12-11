@@ -2239,7 +2239,36 @@ test('places trusted audit provenance before untrusted Markdown and links to the
   assert.match(metadata, /\[AI Crypto Auditor\]\(https:\/\/github\.com\/AKzar1el\/ai-crypto-auditor\)/);
   assert.match(metadata, /review AI-generated findings before relying on them/i);
   assert.ok(body.endsWith(`${report}\n`));
-  assert.doesNotMatch(body, /https:\/\/github\.com\/test-owner\/test-repo/);
+  assert.match(metadata, /\[View audited source at this commit\]\(https:\/\/github\.com\/test-owner\/test-repo\/blob\/[a-f0-9]{40}\/Token\.sol\)/);
+});
+
+test('links the verified head and encoded changed path on GitHub Enterprise without another request', async () => {
+  const filename = 'contracts/renamed #?%()!\u00e9.sol';
+  const { calls, headSha } = await runAction([{ filename, status: 'renamed' }], '', {
+    serverUrl: 'https://github.example.test:8443/',
+  });
+  const expected = 'https://github.example.test:8443/test-owner/test-repo/blob/' + headSha +
+    '/contracts/renamed%20%23%3F%25%28%29%21%C3%A9.sol';
+  assert.ok(calls.comments[0].body.includes('[View audited source at this commit](' + expected + ')'));
+  assert.equal(calls.content.length, 1);
+  assert.equal(calls.content[0].path, filename);
+  assert.equal(calls.content[0].ref, headSha);
+  assert.equal(calls.fetch.length, 1);
+  assert.equal(calls.comments.length, 1);
+  assert.doesNotMatch(calls.summaries[0], /renamed|\/blob\//);
+  assert.doesNotMatch(calls.outputs[0].value, /renamed|\/blob\//);
+});
+
+test('source navigation is omitted for unsafe or credential-bearing URLs without failing the audit', async () => {
+  for (const serverUrl of [null, 'http://github.com', 'https://github.com/unexpected',
+    'https://offline-api-key@example.test', 'https://offline-api-key.example.test', 'javascript:alert(1)']) {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', { serverUrl });
+    assert.doesNotMatch(calls.comments[0].body, /View audited source at this commit|offline-api-key|javascript:/);
+    assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+  }
+  const { calls } = await runAction([{ filename: 'part secret.sol', status: 'modified' }], '', { apiKey: 'part%20secret' });
+  assert.doesNotMatch(calls.comments[0].body, /View audited source at this commit|part%20secret/);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
 });
 
 test('enforces the complete comment size limit without truncating reports or skipping later files', async () => {
@@ -2247,7 +2276,7 @@ test('enforces the complete comment size limit without truncating reports or ski
     { filename: 'contracts/First.sol', status: 'modified' },
     { filename: 'contracts/Second.sol', status: 'modified' },
   ];
-  const baseline = await runAction(files);
+  const baseline = await runAction(files, '', { serverUrl: null });
   const overhead = baseline.calls.comments[0].body.length - baseline.report.length;
   const limit = 65_536;
   for (const extra of [0, 1]) {
@@ -2262,6 +2291,7 @@ test('enforces the complete comment size limit without truncating reports or ski
       assert.equal(calls.failures.length, 1);
     } else {
       assert.equal(calls.comments[0].body.length, limit);
+      assert.doesNotMatch(calls.comments[0].body, /View audited source at this commit/);
       assert.ok(calls.comments[0].body.includes(report));
       assert.deepEqual(calls.errors, []);
       assert.deepEqual(calls.failures, []);
