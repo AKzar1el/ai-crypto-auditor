@@ -124,6 +124,8 @@ Open the workflow run's Summary page to see the verified head and base revisions
 
 The summary is written only after the same final snapshot verification as the JSON output. If job summaries are unavailable, the JSON output and job logs remain authoritative; a summary write failure produces a warning without changing the audit's success or failure status.
 
+When reports were successfully published, the summary also links to the pull request discussion and up to the first 50 confirmed report comments for this run. These links use the configured GitHub web origin (including HTTPS GitHub Enterprise hosts), not URLs from provider responses. They do not include filenames, source text or report content. If a link cannot be constructed safely, the coverage summary remains available without report navigation. Open the PR discussion to review additional reports.
+
 ## Niche Opportunities
 * **Smart Contract Security**: Scans Solidity (`.sol`), Rust/Anchor (`.rs`), and Move (`.move`) for reentrancy, access control flaws, and math bugs.
 * **Trading Scripts Audit**: Evaluates trading bots (`.py`, `.js`, `.ts`) for risk management bugs, calculation errors, or API misuse.

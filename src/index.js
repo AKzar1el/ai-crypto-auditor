@@ -781,6 +781,28 @@ ${auditReport}
             ? 'No eligible files: require-eligible-files policy failed. Review the changed files and path filters.'
             : 'No eligible files: no audit reports were published.'
           : 'All eligible files reported.';
+      // Link only to comments whose publication was confirmed for this snapshot.
+      // Use the runner's web origin, never URLs supplied by a provider or comment response.
+      const reportNavigation = [];
+      if (confirmedCommentIds.size > 0) {
+        let server;
+        try { server = new URL(context.serverUrl); } catch { /* No usable web origin. */ }
+        if (server && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(server.origin) &&
+            !server.username && !server.password && server.pathname === '/' && !server.search && !server.hash &&
+            [owner, repo].every(part => typeof part === 'string' && /^[a-z0-9_.-]+$/i.test(part) && part !== '.' && part !== '..')) {
+          const prUrl = `${server.origin}/${owner}/${repo}/pull/${prNumber}`;
+          const commentLinks = Array.from(confirmedCommentIds).slice(0, 50).map(id => `${prUrl}#issuecomment-${id}`);
+          // Keep the summary compact and avoid publishing configured credential strings.
+          if (!containsConfiguredCredential(prUrl) && commentLinks.every(url => !containsConfiguredCredential(url))) {
+            reportNavigation.push('### Review published reports', '',
+              `[Open pull request discussion](${prUrl})`, '',
+              ...commentLinks.map((url, index) => `- [Report ${index + 1}](${url})`), '');
+            if (confirmedCommentIds.size > commentLinks.length) {
+              reportNavigation.push(`Showing the first ${commentLinks.length} of ${confirmedCommentIds.size} confirmed reports. Open the pull request discussion for the rest.`, '');
+            }
+          }
+        }
+      }
       const markdown = [
         '## AI Crypto Auditor - verified coverage',
         '',
@@ -813,6 +835,7 @@ ${auditReport}
         '',
         'Publication of an AI-generated report is not proof that source is vulnerability-free. Review findings in the pull request.',
         '',
+        ...reportNavigation,
       ].join('\n');
       try {
         await core.summary.addRaw(markdown).write();

@@ -191,6 +191,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
       eventName: faults.eventName ?? 'pull_request',
       repo: { owner, repo },
       apiUrl: faults.apiUrl ?? 'https://api.github.com',
+      serverUrl: Object.hasOwn(faults, 'serverUrl') ? faults.serverUrl : 'https://github.com',
       payload: { pull_request: { number: prNumber, head: { sha: headSha }, base: { sha: baseSha } } },
     },
     getOctokit(token) {
@@ -284,7 +285,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
 
   const AbortSignal = { timeout(ms) { return { timeoutMs: ms }; } };
-  const sandbox = { core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash,
+  const sandbox = { core, github, Buffer: faults.buffer ?? Buffer, TextDecoder: faults.textDecoder ?? TextDecoder, fetch, AbortSignal, createHash, URL,
     process: { env: faults.noSummary ? {} : { GITHUB_STEP_SUMMARY: 'mock-summary' } } };
   if (faults.forbidNormalizationOf !== undefined) {
     const context = vm.createContext({ ...sandbox, forbidNormalizationOf: faults.forbidNormalizationOf });
@@ -1033,6 +1034,42 @@ test('job summary shows mutually exclusive skip reasons without exposing filenam
   }
   assert.doesNotMatch(calls.summaries[0], /private\//);
   assert.equal(calls.fetch.length, 0);
+});
+
+test('job summary links directly to confirmed reports, including on an enterprise server', async () => {
+  const { calls } = await runAction([
+    { filename: 'Failed.sol', status: 'modified' },
+    { filename: 'Private.sol', status: 'modified' },
+    { filename: 'Other.sol', status: 'modified' },
+  ], '', {
+    serverUrl: 'https://github.example.test/',
+    publicationOverride: { status: 201, data: { id: 901, url: 'https://wrong.example.test/comments/901' } },
+  });
+  const summary = calls.summaries[0];
+  assert.match(summary, /https:\/\/github\.example\.test\/test-owner\/test-repo\/pull\/42#issuecomment-2/);
+  assert.match(summary, /https:\/\/github\.example\.test\/test-owner\/test-repo\/pull\/42#issuecomment-3/);
+  assert.doesNotMatch(summary, /issuecomment-901|wrong\.example|Private\.sol|Other\.sol|Mock audit report/);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 2);
+  assert.equal(calls.fetch.length, 3);
+});
+
+test('job summary bounds report navigation and links to the PR discussion for remaining reports', async () => {
+  const files = Array.from({ length: 51 }, (_, i) => ({ filename: `Contract${i}.sol`, status: 'added' }));
+  const { calls } = await runAction(files);
+  const summary = calls.summaries[0];
+  assert.equal((summary.match(/#issuecomment-/g) || []).length, 50);
+  assert.match(summary, /https:\/\/github\.com\/test-owner\/test-repo\/pull\/42\)/);
+  assert.match(summary, /first 50 of 51/);
+  assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 51);
+});
+
+test('job summary omits report links when the server origin is unavailable or unsafe', async () => {
+  for (const serverUrl of [null, 'javascript:alert(1)', 'https://offline-api-key@example.test', 'https://offline-api-key.example.test', 'https://github.com/unexpected']) {
+    const { calls } = await runAction([{ filename: 'Token.sol', status: 'modified' }], '', { serverUrl });
+    assert.doesNotMatch(calls.summaries[0], /#issuecomment-|offline-api-key|javascript:/);
+    assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 1);
+    assert.deepEqual(calls.failures, []);
+  }
 });
 
 test('summary is optional and a write failure does not invalidate verified coverage', async () => {
