@@ -191,6 +191,8 @@ The `audit-plan` JSON output contains `headSha`, `baseSha`, `changedFiles`, `eli
 ## Contributing
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
+Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and a synthetic provider response. They verify accepted and rejected scope previews and confirmed audit coverage without real credentials, source disclosure or paid API calls. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
+
 ---
 
 *If you find this project helpful, please consider leaving a ⭐ to support open-source Web3 security!*
