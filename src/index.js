@@ -437,32 +437,41 @@ async function run() {
     if (/[^\x21-\x7e]/.test(githubToken)) {
       throw new Error('Invalid GitHub token input. Use a single printable ASCII token.');
     }
-    // Apply the default only to an actually empty input, before whitespace normalization.
-    const apiProvider = (core.getInput('api-provider', { trimWhitespace: false }) || 'gemini').toLowerCase().trim();
-    // Fail closed rather than sending source code and credentials to a different provider.
-    if (!Object.hasOwn(DEFAULT_MODELS, apiProvider)) {
-      throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
+    const rawScopePreview = core.getInput('scope-preview', { trimWhitespace: false });
+    const previewPolicy = rawScopePreview.trim().toLowerCase();
+    if (rawScopePreview && previewPolicy !== 'true' && previewPolicy !== 'false') {
+      throw new Error('Invalid scope-preview. Specify true or false.');
     }
-    
-    // The deprecated key is Gemini-specific; never forward it to another provider.
-    const modernApiKey = core.getInput('api-key', { trimWhitespace: false });
-    const rawLegacyApiKey = (modernApiKey || apiProvider === 'gemini')
-      ? core.getInput('gemini-api-key', { trimWhitespace: false }) : '';
-    const apiKey = modernApiKey || (apiProvider === 'gemini' ? rawLegacyApiKey : '');
-    if (!apiKey) {
-      throw new Error("Missing API Key input.");
-    }
-    if (/[^\x21-\x7e]/.test(apiKey)) {
-      throw new Error('Invalid provider API key input. Use a single printable ASCII token.');
-    }
-    // Reject accidental cross-service credential reuse before any network access.
-    if (apiKey === githubToken) {
-      throw new Error('Provider API key must not match the GitHub token.');
-    }
-    // Preserve protection for an inactive legacy key even when its input is padded.
-    const legacyApiKey = rawLegacyApiKey.trim();
-    if (apiProvider !== 'gemini' && apiKey === legacyApiKey) {
-      throw new Error('Non-Gemini provider API key must not match the legacy Gemini key.');
+    const scopePreview = previewPolicy === 'true';
+    let apiProvider, apiKey, legacyApiKey, model;
+    if (!scopePreview) {
+      // Apply the default only to an actually empty input, before whitespace normalization.
+      apiProvider = (core.getInput('api-provider', { trimWhitespace: false }) || 'gemini').toLowerCase().trim();
+      // Fail closed rather than sending source code and credentials to a different provider.
+      if (!Object.hasOwn(DEFAULT_MODELS, apiProvider)) {
+        throw new Error('Unsupported api-provider. Choose gemini, openai, anthropic, deepseek, groq, or openrouter.');
+      }
+
+      // The deprecated key is Gemini-specific; never forward it to another provider.
+      const modernApiKey = core.getInput('api-key', { trimWhitespace: false });
+      const rawLegacyApiKey = (modernApiKey || apiProvider === 'gemini')
+        ? core.getInput('gemini-api-key', { trimWhitespace: false }) : '';
+      apiKey = modernApiKey || (apiProvider === 'gemini' ? rawLegacyApiKey : '');
+      if (!apiKey) {
+        throw new Error("Missing API Key input.");
+      }
+      if (/[^\x21-\x7e]/.test(apiKey)) {
+        throw new Error('Invalid provider API key input. Use a single printable ASCII token.');
+      }
+      // Reject accidental cross-service credential reuse before any network access.
+      if (apiKey === githubToken) {
+        throw new Error('Provider API key must not match the GitHub token.');
+      }
+      // Preserve protection for an inactive legacy key even when its input is padded.
+      legacyApiKey = rawLegacyApiKey.trim();
+      if (apiProvider !== 'gemini' && apiKey === legacyApiKey) {
+        throw new Error('Non-Gemini provider API key must not match the legacy Gemini key.');
+      }
     }
     // Protect the legacy key even when it is not the active authentication key.
     const configuredCredentials = [apiKey, githubToken, legacyApiKey].filter(Boolean);
@@ -498,24 +507,26 @@ async function run() {
       throw new Error('Invalid max-total-source-bytes. Specify a positive whole number of bytes.');
     }
     
-    // Validate the effective model before SDK trimming can hide whitespace or trigger a fallback.
-    const model = core.getInput('model', { trimWhitespace: false }) ||
-      core.getInput('gemini-model', { trimWhitespace: false }) || DEFAULT_MODELS[apiProvider];
-    // Model IDs are transmitted in provider URLs or request bodies, never as secrets.
-    if (containsConfiguredCredential(model)) {
-      throw new Error('Model input contained a configured credential.');
-    }
-    // Reject malformed identifiers before retrieving or disclosing any source.
-    if (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model)) {
-      throw new Error('Invalid model input. Specify a well-formed model identifier without whitespace or control characters.');
-    }
-    // Invisible formatting can disguise a misconfigured identifier without being whitespace.
-    if (/\p{Default_Ignorable_Code_Point}/u.test(model)) {
-      throw new Error('Invalid model input. Model identifiers must not contain invisible formatting characters.');
-    }
-    // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
-    if (apiProvider === 'gemini' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
-      throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
+    if (!scopePreview) {
+      // Validate the effective model before SDK trimming can hide whitespace or trigger a fallback.
+      model = core.getInput('model', { trimWhitespace: false }) ||
+        core.getInput('gemini-model', { trimWhitespace: false }) || DEFAULT_MODELS[apiProvider];
+      // Model IDs are transmitted in provider URLs or request bodies, never as secrets.
+      if (containsConfiguredCredential(model)) {
+        throw new Error('Model input contained a configured credential.');
+      }
+      // Reject malformed identifiers before retrieving or disclosing any source.
+      if (!model.isWellFormed() || /[\s\p{Cc}\p{Bidi_Control}]/u.test(model)) {
+        throw new Error('Invalid model input. Specify a well-formed model identifier without whitespace or control characters.');
+      }
+      // Invisible formatting can disguise a misconfigured identifier without being whitespace.
+      if (/\p{Default_Ignorable_Code_Point}/u.test(model)) {
+        throw new Error('Invalid model input. Model identifiers must not contain invisible formatting characters.');
+      }
+      // Gemini interpolates the model into a URL path, unlike the JSON-based providers.
+      if (apiProvider === 'gemini' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) {
+        throw new Error('Invalid Gemini model. Specify a model ID without a path or URL.');
+      }
     }
 
     const octokit = await githubRequest('client initialization', () => {
@@ -596,6 +607,51 @@ async function run() {
     const finalFileCount = await checkSnapshot();
     if (expectedFileCount !== finalFileCount || seenFilenames.size !== expectedFileCount) {
       throw new Error('GitHub returned an incomplete or inconsistent changed-file list.');
+    }
+
+    // Preview uses only the verified PR listing, never retrieves blobs, reads
+    // provider inputs, or publishes comments. Its output cannot be mistaken for coverage.
+    if (scopePreview) {
+      const skippedFiles = skippedByReason.removed + skippedByReason.unsupported + skippedByReason.excluded;
+      if (eligibleCount + skippedFiles !== expectedFileCount) {
+        throw new Error('Audit scope counts are inconsistent; verified plan was not emitted.');
+      }
+      const overLimit = maxAuditFiles !== null && eligibleCount > maxAuditFiles;
+      const emptyScopeRejected = requireEligibleFiles && eligibleCount === 0;
+      const scopeAccepted = !overLimit && !emptyScopeRejected;
+      const plan = {
+        headSha, baseSha, changedFiles: expectedFileCount, eligibleFiles: eligibleCount,
+        skippedFiles, skippedByReason, maxAuditFiles, maxSourceBytes,
+        maxTotalSourceBytes: sourceByteLimit, requireEligibleFiles, scopeAccepted,
+      };
+      core.setOutput('audit-plan', JSON.stringify(plan));
+      const status = overLimit ? 'Scope rejected: eligible files exceed max-audit-files.'
+        : emptyScopeRejected ? 'Scope rejected: no eligible files matched require-eligible-files.'
+          : 'Scope accepted: listing and file-count policies passed.';
+      core.info(`Scope preview: ${eligibleCount} eligible, ${skippedFiles} skipped, ${expectedFileCount} changed files. ${status}`);
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        const markdown = [
+          '## AI Crypto Auditor - scope preview', '', `**${status}**`, '',
+          `Head: \`${headSha}\``, `Base: \`${baseSha}\``, '',
+          '| Measure | Count |', '| --- | ---: |',
+          `| Changed files | ${expectedFileCount} |`,
+          `| Eligible files | ${eligibleCount} |`,
+          `| Removed files | ${skippedByReason.removed} |`,
+          `| Unsupported extensions | ${skippedByReason.unsupported} |`,
+          `| Excluded by pattern | ${skippedByReason.excluded} |`,
+          `| Maximum eligible files | ${maxAuditFiles ?? 'Not configured'} |`,
+          `| Per-file source-byte limit | ${maxSourceBytes ?? 'Not configured'} |`,
+          `| Total source-byte limit | ${sourceByteLimit ?? 'Not configured'} |`, '',
+          'No full source blobs were retrieved, no provider was contacted, and no audit reports were published. Source-byte limits and blob identity have not been evaluated. This is not audit coverage.', '',
+        ].join('\n');
+        try {
+          await core.summary.addRaw(markdown).write();
+        } catch {
+          core.warning('Could not write audit scope preview job summary. See the audit-plan output and job logs.');
+        }
+      }
+      if (!scopeAccepted) core.setFailed(status);
+      return;
     }
 
     const assertCurrentSnapshot = async () => {

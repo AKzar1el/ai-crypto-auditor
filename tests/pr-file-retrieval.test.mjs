@@ -161,6 +161,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     'api-provider': faults.provider ?? 'openai',
     'exclude-paths': excludePaths,
     'include-paths': faults.includePaths ?? '',
+    'scope-preview': faults.scopePreview ?? '',
     'require-eligible-files': faults.requireEligibleFiles ?? '',
     'model': faults.model ?? '',
     'gemini-model': faults.legacyModel ?? '',
@@ -170,8 +171,12 @@ async function runAction(files, excludePaths = '', faults = {}) {
   };
   const core = {
     // Match the Actions SDK's default whitespace trimming.
-    getInput: (name, options) => options?.trimWhitespace === false
-      ? inputs[name] || '' : (inputs[name] || '').trim(),
+    getInput(name, options) {
+      if (faults.forbidProviderInputs) {
+        assert.ok(!['api-provider', 'api-key', 'gemini-api-key', 'model', 'gemini-model'].includes(name), 'Scope preview must not read provider inputs');
+      }
+      return options?.trimWhitespace === false ? inputs[name] || '' : (inputs[name] || '').trim();
+    },
     info: message => calls.info.push(message),
     error: message => calls.errors.push(message),
     setFailed: message => calls.failures.push(message),
@@ -197,6 +202,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
     getOctokit(token) {
       assert.ok(!faults.invalidExclusions, 'Invalid path filters must not initialize a client');
       assert.ok(!faults.invalidEligibilityPolicy, 'Invalid eligibility policy must not initialize a client');
+      assert.ok(!faults.invalidScopePreview, 'Invalid preview flag must not initialize a client');
       assert.ok(!faults.invalidSourceLimit, 'Invalid source limit must not initialize a client');
       assert.ok(!faults.invalidFileLimit, 'Invalid file limit must not initialize a client');
       assert.ok(!faults.invalidTotalSourceLimit, 'Invalid total source limit must not initialize a client');
@@ -302,7 +308,7 @@ async function runAction(files, excludePaths = '', faults = {}) {
   }
   // Objects created in the VM have different prototypes; normalize for strict comparisons.
   const recorded = JSON.parse(JSON.stringify(calls));
-  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit || faults.invalidExclusions || faults.invalidEligibilityPolicy) return { calls: recorded };
+  if (faults.invalidProvider || faults.snapshotFailure || faults.invalidModel || faults.invalidCredentials || faults.invalidSourceLimit || faults.invalidFileLimit || faults.fileLimitExceeded || faults.invalidTotalSourceLimit || faults.invalidExclusions || faults.invalidEligibilityPolicy || faults.invalidScopePreview || faults.previewPolicyFailure) return { calls: recorded };
   if (!faults.contentPath && !faults.contentOverridePath && !faults.providerFailure && !faults.emptyReport && !faults.transportFailure && !faults.timeout && !faults.invalidJson && !faults.bodyTimeout && !faults.responseBody && !faults.responseOverride && !faults.githubFailure && !faults.credentialFilename && !faults.expectEmptyScopeFailure && !('publicationOverride' in faults)) {
     assert.deepEqual(recorded.failures, []);
     assert.deepEqual(recorded.errors, []);
@@ -342,7 +348,7 @@ for (const provider of ['openai', 'anthropic', 'deepseek', 'groq', 'openrouter']
       getOctokit() { assert.fail('Missing provider key must not initialize a client'); },
     };
     await action.runInNewContext({ core, github, fetch() { assert.fail('Missing provider key must not call an LLM'); } });
-    assert.deepEqual(reads, ['github-token', 'api-provider', 'api-key']);
+    assert.deepEqual(reads, ['github-token', 'scope-preview', 'api-provider', 'api-key']);
     assert.deepEqual(failures, ['Missing API Key input.']);
   });
 }
@@ -842,6 +848,52 @@ test('include-paths narrows retrieval, provider calls, and eligible-file limits 
   assert.deepEqual([coverage.changedFiles, coverage.eligibleFiles, coverage.reportedFiles, coverage.failedFiles, coverage.skippedFiles], [8, 2, 2, 0, 6]);
   assert.deepEqual(coverage.skippedByReason, { removed: 1, unsupported: 1, excluded: 4 });
   assert.deepEqual(coverage.providerUsage, { requestsAttempted: 2, sourceBytesAttempted: 2 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null });
+});
+
+test('scope preview verifies filtered eligibility without source retrieval, provider inputs or comments', async () => {
+  const { calls, headSha, baseSha } = await runAction([
+    { filename: 'contracts/approved/Vault.sol', status: 'modified' },
+    { filename: 'contracts/approved/Generated.sol', status: 'added' },
+    { filename: 'contracts/outside/Other.sol', status: 'modified' },
+    { filename: 'contracts/approved/Removed.sol', status: 'removed' },
+    { filename: 'docs/README.md', status: 'modified' },
+  ], 'Generated.sol', { scopePreview: ' TRUE ', forbidProviderInputs: true, apiKey: '',
+    includePaths: 'contracts/approved/*', maxAuditFiles: '2', maxSourceBytes: '1024', maxTotalSourceBytes: '2048' });
+  assert.equal(calls.snapshots.length, 2);
+  assert.deepEqual([calls.content, calls.fetch, calls.comments, calls.failures], [[], [], [], []]);
+  assert.deepEqual(calls.outputs.map(output => output.name), ['audit-plan']);
+  assert.deepEqual(JSON.parse(calls.outputs[0].value), {
+    headSha, baseSha, changedFiles: 5, eligibleFiles: 1, skippedFiles: 4,
+    skippedByReason: { removed: 1, unsupported: 1, excluded: 2 },
+    maxAuditFiles: 2, maxSourceBytes: 1024, maxTotalSourceBytes: 2048,
+    requireEligibleFiles: false, scopeAccepted: true,
+  });
+  assert.match(calls.summaries[0], /scope preview/i);
+  assert.match(calls.summaries[0], /No full source blobs were retrieved/);
+  assert.doesNotMatch(JSON.stringify([calls.info, calls.outputs, calls.summaries]), /Vault\.sol|Generated\.sol|Other\.sol/);
+});
+
+test('scope preview preserves verified evidence when the file limit or required eligibility rejects the scope', async () => {
+  const files = [{ filename: 'Vault.sol', status: 'modified' }, { filename: 'Other.sol', status: 'added' }];
+  for (const settings of [{ maxAuditFiles: '1' }, { includePaths: 'absent/*', requireEligibleFiles: 'true' }]) {
+    const { calls } = await runAction(files, '', { ...settings, scopePreview: 'true', forbidProviderInputs: true, previewPolicyFailure: true });
+    assert.equal(calls.failures.length, 1);
+    assert.deepEqual([calls.content, calls.fetch, calls.comments], [[], [], []]);
+    assert.deepEqual(calls.outputs.map(output => output.name), ['audit-plan']);
+    assert.equal(JSON.parse(calls.outputs[0].value).scopeAccepted, false);
+    assert.match(calls.summaries[0], /scope rejected/i);
+  }
+});
+
+test('scope preview emits no plan for a stale snapshot or invalid flag', async () => {
+  const files = [{ filename: 'Vault.sol', status: 'modified' }];
+  const stale = await runAction(files, '', { scopePreview: 'true', forbidProviderInputs: true,
+    snapshotFailure: true, snapshots: [{}, { head: { sha: 'c'.repeat(40) } }] });
+  assert.match(stale.calls.failures[0], /revision changed/);
+  assert.deepEqual([stale.calls.content, stale.calls.fetch, stale.calls.comments, stale.calls.outputs, stale.calls.summaries], [[], [], [], [], []]);
+  const invalid = await runAction(files, '', { scopePreview: 'yes', invalidScopePreview: true });
+  assert.match(invalid.calls.failures[0], /Invalid scope-preview/);
+  assert.deepEqual([invalid.calls.snapshots, invalid.calls.fetch, invalid.calls.outputs], [[], [], []]);
 });
 
 test('a configured include-paths filter matching no files emits verified zero eligible coverage', async () => {

@@ -168,6 +168,26 @@ The action retrieves revision-pinned source through the GitHub API, so no checko
 
 For production workflows, replace `@main` with a reviewed full commit SHA to pin the action to an immutable revision. Use `include-paths` to restrict disclosure to approved source paths, and consider configuring `max-audit-files`, `max-source-bytes`, and `max-total-source-bytes` to bound source disclosure and the number of audit requests.
 
+### Preview your audit scope without an LLM key
+
+Before enabling an audit, run this step on a pull request with `contents: read` and `pull-requests: read` permissions. No provider credentials or write permissions are needed:
+
+```yaml
+- name: Preview audit scope
+  id: scope
+  uses: AKzar1el/ai-crypto-auditor@main
+  with:
+    scope-preview: 'true'
+    include-paths: 'contracts/approved/*,scripts/trading/*'
+    exclude-paths: 'Generated.sol'
+    max-audit-files: '25'
+    require-eligible-files: 'true'
+```
+
+The preview validates the current PR head/base and complete changed-file listing, applies the same path filters and eligibility/file-count policies as a real audit, and displays the aggregate results in the job summary. It uses GitHub's changed-file listing (which can include diff metadata), but never retrieves full source blobs, reads provider inputs, contacts an AI provider, or posts PR comments. The summary and JSON contain no filenames or source content.
+
+The `audit-plan` JSON output contains `headSha`, `baseSha`, `changedFiles`, `eligibleFiles`, `skippedFiles`, `skippedByReason`, `maxAuditFiles`, `maxSourceBytes`, `maxTotalSourceBytes`, `requireEligibleFiles`, and `scopeAccepted`. The step fails when the configured file-count limit is exceeded or the required-eligibility policy rejects an empty scope, while still emitting the verified plan. Invalid configuration, incomplete listings, or revision drift leave the output unset. Configured byte limits are displayed but not evaluated because no full source blobs are retrieved. The preview does not validate provider configuration or file blob identity and does not produce `audit-coverage` or certify that any file has been audited. Disable `scope-preview` (the default) and configure your provider to run the actual audit. Keep preview-only steps separate from required audit coverage checks.
+
 ## Contributing
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
