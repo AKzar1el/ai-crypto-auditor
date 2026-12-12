@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Preview audit scope
         id: preview
-        uses: AKzar1el/ai-crypto-auditor@b373211cb2da4b339246d390a62d9ff3a5afff19
+        uses: AKzar1el/ai-crypto-auditor@060af5920b7a80498b54aa7ec234680986ef0ca9
         with:
           scope-preview: 'true'
           include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
@@ -60,7 +60,7 @@ jobs:
     steps:
       - name: Run AI audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@b373211cb2da4b339246d390a62d9ff3a5afff19
+        uses: AKzar1el/ai-crypto-auditor@060af5920b7a80498b54aa7ec234680986ef0ca9
         with:
           api-provider: gemini
           api-key: ${{ secrets.GEMINI_API_KEY }}
@@ -102,6 +102,22 @@ jobs:
           const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 3000;
           const countKeys = ['changedFiles', 'eligibleFiles', 'skippedFiles'];
           const skipKeys = ['removed', 'unsupported', 'excluded'];
+          // These are the supported extensions in the pinned action revision.
+          const allowedExtensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py']);
+          const isExtensionScope = value => {
+            if (!isObject(value.byExtension)) return false;
+            const entries = Object.entries(value.byExtension);
+            return entries.every(([extension, counts]) => allowedExtensions.has(extension)
+                && isObject(counts) && isCount(counts.eligibleFiles) && counts.eligibleFiles > 0)
+              && entries.reduce((total, [, counts]) => total + counts.eligibleFiles, 0) === value.eligibleFiles;
+          };
+          const matchesExtensionCoverage = (plan, coverage) => isExtensionScope(coverage)
+            && Object.keys(plan.byExtension).length === Object.keys(coverage.byExtension).length
+            && Object.entries(plan.byExtension).every(([extension, planned]) => {
+              const audited = coverage.byExtension[extension];
+              return isObject(audited) && audited.eligibleFiles === planned.eligibleFiles
+                && audited.reportedFiles === planned.eligibleFiles && audited.failedFiles === 0;
+            });
           const isScope = value => isObject(value)
             && value.headSha === env.EXPECTED_HEAD && value.baseSha === env.EXPECTED_BASE
             && countKeys.every(key => isCount(value[key]))
@@ -119,6 +135,10 @@ jobs:
             fail('Scope plan was rejected, inconsistent, or did not match the pull request revision.');
           }
 
+          if (!isExtensionScope(plan)) {
+            fail('Scope plan did not contain valid per-extension eligible counts.');
+          }
+
           if (plan.eligibleFiles === 0) {
             if (plan.requireEligibleFiles || env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
               fail('Unexpected audit outcome for a zero-eligible scope.');
@@ -132,6 +152,9 @@ jobs:
             if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])
                 || !skipKeys.every(key => coverage.skippedByReason[key] === plan.skippedByReason[key])) {
               fail('Audit coverage did not match the verified scope and revision.');
+            }
+            if (!matchesExtensionCoverage(plan, coverage)) {
+              fail('Audit coverage by extension did not match the verified scope and confirmed reports.');
             }
             if (coverage.reportedFiles !== plan.eligibleFiles || coverage.failedFiles !== 0
                 || !isObject(coverage.failedByStage)

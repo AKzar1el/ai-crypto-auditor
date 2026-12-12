@@ -15,14 +15,17 @@ const counts = {
 const plan = {
   ...counts, requireEligibleFiles: false, scopeAccepted: true,
   maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144,
+  byExtension: { '.sol': { eligibleFiles: 1 } },
 };
 const coverage = {
   ...counts, reportedFiles: 1, failedFiles: 0,
+  byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
   failedByStage: { preProvider: 0, provider: 0, publication: 0 },
   providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 100, sourceByteLimit: 262144, remainingSourceBytes: 262044 },
 };
 const emptyPlan = {
   ...plan, eligibleFiles: 0, skippedFiles: 4,
+  byExtension: {},
   skippedByReason: { removed: 1, unsupported: 2, excluded: 1 },
 };
 
@@ -91,7 +94,36 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   assert.match(result.output, /No eligible files; no audit performed/);
 });
 
+test('coverage gate accepts a mixed-language scope regardless of extension order', () => {
+  const mixedPlan = {
+    ...plan, changedFiles: 6, eligibleFiles: 3,
+    byExtension: { '.sol': { eligibleFiles: 2 }, '.py': { eligibleFiles: 1 } },
+  };
+  const mixedCoverage = {
+    ...coverage, changedFiles: 6, eligibleFiles: 3, reportedFiles: 3,
+    byExtension: {
+      '.py': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 },
+      '.sol': { eligibleFiles: 2, reportedFiles: 2, failedFiles: 0 },
+    },
+  };
+  const result = runGate({
+    AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify(mixedCoverage),
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
 const rejected = [
+  ['missing plan extension counts', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: undefined }) }],
+  ['array plan extension counts', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: [] }) }],
+  ['unknown plan extension', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: { '.txt': { eligibleFiles: 1 } } }) }],
+  ['zero plan extension count', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: { ...plan.byExtension, '.py': { eligibleFiles: 0 } } }) }],
+  ['plan extension total mismatch', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: { '.sol': { eligibleFiles: 2 } } }) }],
+  ['nonempty extension counts for zero scope', { AUDIT_PLAN: JSON.stringify({ ...emptyPlan, byExtension: plan.byExtension }), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
+  ['missing coverage extension counts', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, byExtension: undefined }) }],
+  ['different coverage extension despite matching totals', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, byExtension: { '.py': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } } }) }],
+  ['coverage extension report count mismatch', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 0, failedFiles: 1 } } }) }],
+  ['coverage extension count mismatch', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 2, failedFiles: 0 } } }) }],
+  ['extra zero-count coverage extension', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, byExtension: { ...coverage.byExtension, '.rs': { eligibleFiles: 0, reportedFiles: 0, failedFiles: 0 } } }) }],
   ['failed scope job', { SCOPE_RESULT: 'failure' }],
   ['cancelled scope job', { SCOPE_RESULT: 'cancelled' }],
   ['missing plan', { AUDIT_PLAN: '' }],
