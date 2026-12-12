@@ -5,6 +5,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: ai-crypto-audit-${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions: {}
 
 env:
@@ -26,7 +30,7 @@ jobs:
     steps:
       - name: Preview audit scope
         id: preview
-        uses: AKzar1el/ai-crypto-auditor@91c7bed55fdf307766e16ecb8a3218b5e4d964e9
+        uses: AKzar1el/ai-crypto-auditor@b373211cb2da4b339246d390a62d9ff3a5afff19
         with:
           scope-preview: 'true'
           include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
@@ -56,7 +60,7 @@ jobs:
     steps:
       - name: Run AI audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@91c7bed55fdf307766e16ecb8a3218b5e4d964e9
+        uses: AKzar1el/ai-crypto-auditor@b373211cb2da4b339246d390a62d9ff3a5afff19
         with:
           api-provider: gemini
           api-key: ${{ secrets.GEMINI_API_KEY }}
