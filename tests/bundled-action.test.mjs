@@ -94,11 +94,13 @@ for (const accepted of [true, false]) {
     assert.deepEqual(result.outputs, { 'audit-plan': {
       ...counts,
       ...(accepted ? {} : { eligibleFiles: 0, skippedFiles: 4, skippedByReason: { ...skippedByReason, excluded: 2 } }),
+      byExtension: accepted ? { '.sol': { eligibleFiles: 1 } } : {},
       maxAuditFiles: null, maxSourceBytes: 65536, maxTotalSourceBytes: 262144,
       requireEligibleFiles: true, scopeAccepted: accepted,
     } });
     assert.match(result.summary, /This is not audit coverage/);
     assert.match(result.summary, accepted ? /Scope accepted/ : /Scope rejected/);
+    if (accepted) assert.match(result.summary, /\| \.sol \| 1 \|/);
     assert.doesNotMatch(result.summary, /Vault\.sol|Generated\.sol|synthetic-github-token/);
   });
 }
@@ -121,10 +123,12 @@ test('bundled action publishes a confirmed audit and writes runner coverage and 
   ]);
   assert.deepEqual(result.outputs, { 'audit-coverage': {
     ...counts, reportedFiles: 1, failedFiles: 0,
+    byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
     failedByStage: { preProvider: 0, provider: 0, publication: 0 },
     providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },
   } });
   assert.match(result.summary, /https:\/\/github\.example\.invalid\/example\/audit\/pull\/42#issuecomment-123/);
+  assert.match(result.summary, /\| \.sol \| 1 \| 1 \| 0 \|/);
   assert.doesNotMatch(result.summary, /Vault\.sol|Synthetic audit finding|synthetic-provider-key/);
 });
 

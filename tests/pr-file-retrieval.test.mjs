@@ -865,6 +865,7 @@ test('scope preview verifies filtered eligibility without source retrieval, prov
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 5, eligibleFiles: 1, skippedFiles: 4,
     skippedByReason: { removed: 1, unsupported: 1, excluded: 2 },
+    byExtension: { '.sol': { eligibleFiles: 1 } },
     maxAuditFiles: 2, maxSourceBytes: 1024, maxTotalSourceBytes: 2048,
     requireEligibleFiles: false, scopeAccepted: true,
   });
@@ -997,6 +998,31 @@ test('reports partial audit coverage without reporting failed files as successfu
   assert.ok(calls.info.includes('Audit coverage: 1 reported, 1 failed, 1 skipped, 3 changed files.'));
 });
 
+test('preview and verified coverage distinguish eligible and reported file types without names', async () => {
+  const files = [
+    { filename: 'private/Vault.SOL', status: 'modified' },
+    { filename: 'private/Token.sol', status: 'added' },
+    { filename: 'private/Bot.py', status: 'modified' },
+    { filename: 'private/Excluded.rs', status: 'modified' },
+    { filename: 'private/Removed.go', status: 'removed' },
+    { filename: 'private/Notes.md', status: 'modified' },
+  ];
+  const preview = await runAction(files, 'Excluded.rs', { scopePreview: 'true', forbidProviderInputs: true });
+  const audit = await runAction(files, 'Excluded.rs', { providerFailure: true });
+  assert.deepEqual(JSON.parse(preview.calls.outputs[0].value).byExtension, {
+    '.sol': { eligibleFiles: 2 },
+    '.py': { eligibleFiles: 1 },
+  });
+  assert.deepEqual(JSON.parse(audit.calls.outputs[0].value).byExtension, {
+    '.sol': { eligibleFiles: 2, reportedFiles: 1, failedFiles: 1 },
+    '.py': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 },
+  });
+  assert.match(preview.calls.summaries[0], /\| \.sol \| 2 \|/);
+  assert.match(audit.calls.summaries[0], /\| \.sol \| 2 \| 1 \| 1 \|/);
+  assert.deepEqual([preview.calls.content, preview.calls.fetch, preview.calls.comments], [[], [], []]);
+  assert.doesNotMatch(JSON.stringify([preview.calls.outputs, preview.calls.summaries, audit.calls.outputs, audit.calls.summaries]), /private\/|Vault|Token\.sol|Bot\.py|Excluded\.rs|Removed\.go/);
+});
+
 for (const [name, files, faults, counts] of [
   ['successful', [{ filename: 'Token.sol', status: 'modified' }], {}, [1, 0, 0]],
   ['skipped', [{ filename: 'README.md', status: 'modified' }], {}, [0, 0, 1]],
@@ -1017,6 +1043,9 @@ for (const [name, files, faults, counts] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
       eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
+      byExtension: reportedFiles + failedFiles > 0 ? {
+        '.sol': { eligibleFiles: reportedFiles + failedFiles, reportedFiles, failedFiles },
+      } : {},
       failedByStage: { preProvider: 0, provider: failedFiles, publication: 0 },
       providerUsage: {
         requestsAttempted: reportedFiles + failedFiles,
@@ -1746,6 +1775,7 @@ test('does not count the same GitHub comment ID for multiple file audits', async
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
     eligibleFiles: 3, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+    byExtension: { '.sol': { eligibleFiles: 3, reportedFiles: 2, failedFiles: 1 } },
     failedByStage: { preProvider: 0, provider: 0, publication: 1 },
     providerUsage: { requestsAttempted: 3, sourceBytesAttempted: 3 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
   });
@@ -1790,6 +1820,7 @@ for (const [name, response] of [
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
       eligibleFiles: 2, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
+      byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 1, failedFiles: 1 } },
       failedByStage: { preProvider: 0, provider: 0, publication: 1 },
       providerUsage: { requestsAttempted: 2, sourceBytesAttempted: 2 * Buffer.byteLength(code), sourceByteLimit: null, remainingSourceBytes: null },
     });
