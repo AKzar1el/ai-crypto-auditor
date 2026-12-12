@@ -100,6 +100,25 @@ jobs:
           };
           const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
           const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 3000;
+          const isByteCount = value => Number.isSafeInteger(value) && value >= 0;
+          // The same shared environment value configures both action jobs.
+          const rawBudget = env.AUDIT_MAX_TOTAL_SOURCE_BYTES ?? '';
+          const expectedBudget = rawBudget === '' ? null : Number(rawBudget);
+          if (rawBudget !== '' && (!Number.isSafeInteger(expectedBudget) || expectedBudget < 1
+              || String(expectedBudget) !== rawBudget.trim())) {
+            fail('Invalid configured cumulative source-byte budget.');
+          }
+          const matchesProviderUsage = (coverage) => {
+            const usage = coverage.providerUsage;
+            if (!isObject(usage) || usage.requestsAttempted !== coverage.reportedFiles
+                || !isByteCount(usage.sourceBytesAttempted) || usage.sourceByteLimit !== expectedBudget) {
+              return false;
+            }
+            if (expectedBudget === null) return usage.remainingSourceBytes === null;
+            return usage.sourceBytesAttempted <= expectedBudget
+              && isByteCount(usage.remainingSourceBytes)
+              && usage.remainingSourceBytes === expectedBudget - usage.sourceBytesAttempted;
+          };
           const countKeys = ['changedFiles', 'eligibleFiles', 'skippedFiles'];
           const skipKeys = ['removed', 'unsupported', 'excluded'];
           // These are the supported extensions in the pinned action revision.
@@ -135,6 +154,10 @@ jobs:
             fail('Scope plan was rejected, inconsistent, or did not match the pull request revision.');
           }
 
+          if (plan.maxTotalSourceBytes !== expectedBudget) {
+            fail('Scope plan did not match the configured cumulative source-byte budget.');
+          }
+
           if (!isExtensionScope(plan)) {
             fail('Scope plan did not contain valid per-extension eligible counts.');
           }
@@ -161,6 +184,9 @@ jobs:
                 || !['preProvider', 'provider', 'publication'].every(key => coverage.failedByStage[key] === 0)) {
               fail('Not every eligible file received a confirmed report.');
             }
-            console.log('All eligible files received confirmed reports. This is not a security pass; review the findings.');
+            if (!matchesProviderUsage(coverage)) {
+              fail('Provider usage did not match confirmed reports or the configured cumulative source-byte budget.');
+            }
+            console.log('All eligible files received confirmed reports; provider usage evidence is consistent. This is not a security pass; review the findings.');
           }
           AUDIT_COVERAGE_JS

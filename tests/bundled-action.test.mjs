@@ -151,6 +151,7 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha,
       SCOPE_RESULT: 'success', AUDIT_RESULT: 'success',
+      AUDIT_MAX_TOTAL_SOURCE_BYTES: limits['INPUT_MAX-TOTAL-SOURCE-BYTES'],
       AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
       AUDIT_COVERAGE: JSON.stringify(audit.outputs['audit-coverage']),
     },

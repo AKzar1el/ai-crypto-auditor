@@ -39,6 +39,7 @@ function runGate(overrides = {}) {
       EXPECTED_BASE: baseSha,
       SCOPE_RESULT: 'success',
       AUDIT_RESULT: 'success',
+      AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144',
       AUDIT_PLAN: JSON.stringify(plan),
       AUDIT_COVERAGE: JSON.stringify(coverage),
       ...overrides,
@@ -101,6 +102,7 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   };
   const mixedCoverage = {
     ...coverage, changedFiles: 6, eligibleFiles: 3, reportedFiles: 3,
+    providerUsage: { ...coverage.providerUsage, requestsAttempted: 3 },
     byExtension: {
       '.py': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 },
       '.sol': { eligibleFiles: 2, reportedFiles: 2, failedFiles: 0 },
@@ -112,7 +114,41 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   assert.equal(result.status, 0, result.output);
 });
 
+test('coverage gate accepts an exactly exhausted cumulative budget', () => {
+  const usage = { ...coverage.providerUsage, sourceBytesAttempted: 262144, remainingSourceBytes: 0 };
+  const result = runGate({ AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }) });
+  assert.equal(result.status, 0, result.output);
+});
+
+test('coverage gate accepts an explicitly unlimited cumulative budget', () => {
+  const usage = { ...coverage.providerUsage, sourceByteLimit: null, remainingSourceBytes: null };
+  const result = runGate({
+    AUDIT_MAX_TOTAL_SOURCE_BYTES: '',
+    AUDIT_PLAN: JSON.stringify({ ...plan, maxTotalSourceBytes: null }),
+    AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }),
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
+test('coverage gate accepts a provider attempt for a verified zero-byte source', () => {
+  const usage = { ...coverage.providerUsage, sourceBytesAttempted: 0, remainingSourceBytes: 262144 };
+  const result = runGate({ AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }) });
+  assert.equal(result.status, 0, result.output);
+});
+
 const rejected = [
+  ['missing provider usage evidence', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: undefined }) }],
+  ['non-object provider usage evidence', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: [] }) }],
+  ['provider request count differs from confirmed reports', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, requestsAttempted: 0 } }) }],
+  ['provider source bytes exceed configured budget', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceBytesAttempted: 262145, remainingSourceBytes: -1 } }) }],
+  ['negative provider source bytes', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceBytesAttempted: -1, remainingSourceBytes: 262145 } }) }],
+  ['fractional provider source bytes', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceBytesAttempted: 0.5, remainingSourceBytes: 262143.5 } }) }],
+  ['provider budget differs from configured limit', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceByteLimit: 1000, remainingSourceBytes: 900 } }) }],
+  ['provider remaining budget does not reconcile', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, remainingSourceBytes: 262045 } }) }],
+  ['scope and coverage agree on a different limit', { AUDIT_PLAN: JSON.stringify({ ...plan, maxTotalSourceBytes: 1000 }), AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceByteLimit: 1000, remainingSourceBytes: 900 } }) }],
+  ['unlimited budget has non-null remaining evidence', { AUDIT_MAX_TOTAL_SOURCE_BYTES: '', AUDIT_PLAN: JSON.stringify({ ...plan, maxTotalSourceBytes: null }), AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceByteLimit: null, remainingSourceBytes: 0 } }) }],
+  ['invalid configured budget', { AUDIT_MAX_TOTAL_SOURCE_BYTES: ' ' }],
+  ['zero scope with a different configured budget', { AUDIT_PLAN: JSON.stringify({ ...emptyPlan, maxTotalSourceBytes: null }), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
   ['missing plan extension counts', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: undefined }) }],
   ['array plan extension counts', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: [] }) }],
   ['unknown plan extension', { AUDIT_PLAN: JSON.stringify({ ...plan, byExtension: { '.txt': { eligibleFiles: 1 } } }) }],
