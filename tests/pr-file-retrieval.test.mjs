@@ -1042,6 +1042,7 @@ for (const [name, files, faults, counts] of [
     const [reportedFiles, failedFiles, skippedFiles] = counts;
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: files.length, reportedFiles, failedFiles, skippedFiles,
+      reportCommentIds: reportedFiles ? [1] : [],
       eligibleFiles: reportedFiles + failedFiles, skippedByReason: { removed: 0, unsupported: skippedFiles, excluded: 0 },
       byExtension: reportedFiles + failedFiles > 0 ? {
         '.sol': { eligibleFiles: reportedFiles + failedFiles, reportedFiles, failedFiles },
@@ -1131,6 +1132,7 @@ test('job summary links directly to confirmed reports, including on an enterpris
   assert.match(summary, /https:\/\/github\.example\.test\/test-owner\/test-repo\/pull\/42#issuecomment-3/);
   assert.doesNotMatch(summary, /issuecomment-901|wrong\.example|Private\.sol|Other\.sol|Mock audit report/);
   assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 2);
+  assert.deepEqual(JSON.parse(calls.outputs[0].value).reportCommentIds, [2, 3]);
   assert.equal(calls.fetch.length, 3);
 });
 
@@ -1142,6 +1144,7 @@ test('job summary bounds report navigation and links to the PR discussion for re
   assert.match(summary, /https:\/\/github\.com\/test-owner\/test-repo\/pull\/42\)/);
   assert.match(summary, /first 50 of 51/);
   assert.equal(JSON.parse(calls.outputs[0].value).reportedFiles, 51);
+  assert.deepEqual(JSON.parse(calls.outputs[0].value).reportCommentIds, Array.from({ length: 51 }, (_, i) => i + 1));
 });
 
 test('job summary omits report links when the server origin is unavailable or unsafe', async () => {
@@ -1774,6 +1777,7 @@ test('does not count the same GitHub comment ID for multiple file audits', async
   assert.match(calls.failures[0], /1 file audit/);
   assert.deepEqual(JSON.parse(calls.outputs[0].value), {
     headSha, baseSha, changedFiles: 3, reportedFiles: 2, failedFiles: 1, skippedFiles: 0,
+    reportCommentIds: [2, 3],
     eligibleFiles: 3, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
     byExtension: { '.sol': { eligibleFiles: 3, reportedFiles: 2, failedFiles: 1 } },
     failedByStage: { preProvider: 0, provider: 0, publication: 1 },
@@ -1819,6 +1823,7 @@ for (const [name, response] of [
     assert.equal(calls.outputs[0].name, 'audit-coverage');
     assert.deepEqual(JSON.parse(calls.outputs[0].value), {
       headSha, baseSha, changedFiles: 2, reportedFiles: 1, failedFiles: 1, skippedFiles: 0,
+      reportCommentIds: [2],
       eligibleFiles: 2, skippedByReason: { removed: 0, unsupported: 0, excluded: 0 },
       byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 1, failedFiles: 1 } },
       failedByStage: { preProvider: 0, provider: 0, publication: 1 },

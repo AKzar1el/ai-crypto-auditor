@@ -59,7 +59,7 @@ outputs:
   audit-plan:
     description: 'Scope-preview-only JSON with verified head and base, changed, eligible and skipped counts, skip reasons, eligible counts by extension (byExtension), configured limits, eligibility policy and scopeAccepted; not audit coverage.'
   audit-coverage:
-    description: 'JSON coverage with headSha, baseSha, changedFiles, reportedFiles, failedFiles, skippedFiles, eligibleFiles, skippedByReason (removed, unsupported, excluded), byExtension (eligible, reported and failed counts), failedByStage (preProvider, provider, publication), and providerUsage (attempted requests and source bytes, source-byte limit and remainder); emitted only after final PR snapshot verification.'
+    description: 'JSON coverage with headSha, baseSha, changedFiles, reportedFiles, reportCommentIds (confirmed GitHub comment IDs), failedFiles, skippedFiles, eligibleFiles, skippedByReason (removed, unsupported, excluded), byExtension (eligible, reported and failed counts), failedByStage (preProvider, provider, publication), and providerUsage (attempted requests and source bytes, source-byte limit and remainder); emitted only after final PR snapshot verification.'
 runs:
   using: 'node20'
   main: 'dist/index.js'
