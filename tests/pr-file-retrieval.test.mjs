@@ -2059,6 +2059,12 @@ for (const provider of ['gemini', 'anthropic', 'openai', 'deepseek', 'groq', 'op
     }
     assert.match(instructions, /untrusted/i);
     assert.doesNotMatch(instructions, /untrusted override/);
+    for (const section of ['Evidence', 'Impact and preconditions', 'Recommendation', 'Verification', 'Scope limits']) {
+      assert.ok(instructions.includes(section), `Missing finding guidance: ${section}`);
+    }
+    assert.match(instructions, /never invent line numbers/i);
+    assert.match(instructions, /mark uncertain findings as hypotheses/i);
+    assert.match(instructions, /No findings identified in the supplied file/);
     assert.deepEqual(JSON.parse(data), { filename, source: sourceCode });
     assert.equal(calls.comments.length, 1);
     assert.deepEqual(calls.failures, []);
@@ -2238,6 +2244,7 @@ test('places trusted audit provenance before untrusted Markdown and links to the
   assert.match(metadata, /Audited head commit: `[a-f0-9]{40}`; base commit: `[a-f0-9]{40}`/);
   assert.match(metadata, /\[AI Crypto Auditor\]\(https:\/\/github\.com\/AKzar1el\/ai-crypto-auditor\)/);
   assert.match(metadata, /review AI-generated findings before relying on them/i);
+  assert.match(metadata, /single-file review; cross-file behavior, deployed state and test outcomes are not verified/i);
   assert.ok(body.endsWith(`${report}\n`));
   assert.match(metadata, /\[View audited source at this commit\]\(https:\/\/github\.com\/test-owner\/test-repo\/blob\/[a-f0-9]{40}\/Token\.sol\)/);
 });
