@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -18,7 +20,7 @@ const plan = {
   byExtension: { '.sol': { eligibleFiles: 1 } },
 };
 const coverage = {
-  ...counts, reportedFiles: 1, failedFiles: 0,
+  ...counts, reportedFiles: 1, failedFiles: 0, reportCommentIds: [123],
   byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
   failedByStage: { preProvider: 0, provider: 0, publication: 0 },
   providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 100, sourceByteLimit: 262144, remainingSourceBytes: 262044 },
@@ -31,26 +33,35 @@ const emptyPlan = {
 
 function runGate(overrides = {}) {
   assert.ok(script, 'The copy-ready workflow must include the executable coverage gate');
-  const result = spawnSync(process.execPath, ['-'], {
-    input: script.replace(/^ {10}/gm, ''),
-    env: {
-      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      EXPECTED_HEAD: headSha,
-      EXPECTED_BASE: baseSha,
-      SCOPE_RESULT: 'success',
-      AUDIT_RESULT: 'success',
-      AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144',
-      AUDIT_PLAN: JSON.stringify(plan),
-      AUDIT_COVERAGE: JSON.stringify(coverage),
-      ...overrides,
-    },
-    encoding: 'utf8',
-    timeout: 5000,
-    windowsHide: true,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.signal, null);
-  return { status: result.status, output: result.stdout + result.stderr };
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-gate-'));
+  const output = join(root, 'output');
+  writeFileSync(output, '', { flag: 'wx' });
+  try {
+    const result = spawnSync(process.execPath, ['-'], {
+      input: script.replace(/^ {10}/gm, ''),
+      env: {
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        EXPECTED_HEAD: headSha,
+        EXPECTED_BASE: baseSha,
+        SCOPE_RESULT: 'success',
+        AUDIT_RESULT: 'success',
+        AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144',
+        AUDIT_PLAN: JSON.stringify(plan),
+        AUDIT_COVERAGE: JSON.stringify(coverage),
+        GITHUB_OUTPUT: output,
+        ...overrides,
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    return { status: result.status, output: result.stdout + result.stderr, reviewIndex: readFileSync(output, 'utf8') };
+  } finally {
+    unlinkSync(output);
+    rmdirSync(root);
+  }
 }
 
 test('copy-ready workflow isolates superseded runs by workflow and PR and uses matching immutable action pins', () => {
@@ -67,6 +78,8 @@ test('copy-ready coverage gate runs regardless of dependency results and needs n
   assert.match(gate, /needs: \[scope, audit\]/);
   assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
   assert.match(gate, /permissions: \{\}/);
+  assert.match(gate, /review_index: \$\{\{ steps\.verify\.outputs\.review-index \}\}/);
+  assert.match(gate, /- name: Verify scope and audit outputs\n        id: verify/);
   for (const [name, expression] of Object.entries({
     EXPECTED_HEAD: 'github.event.pull_request.head.sha',
     EXPECTED_BASE: 'github.event.pull_request.base.sha',
@@ -85,6 +98,7 @@ test('coverage gate accepts confirmed reports for every eligible file', () => {
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /All eligible files received confirmed reports/);
   assert.match(result.output, /not a security pass/);
+  assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123] }) + '\n');
 });
 
 test('coverage gate accepts a verified zero-eligible plan with an intentionally skipped audit', () => {
@@ -93,6 +107,7 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   });
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /No eligible files; no audit performed/);
+  assert.equal(result.reviewIndex, '');
 });
 
 test('coverage gate accepts a mixed-language scope regardless of extension order', () => {
@@ -101,7 +116,7 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
     byExtension: { '.sol': { eligibleFiles: 2 }, '.py': { eligibleFiles: 1 } },
   };
   const mixedCoverage = {
-    ...coverage, changedFiles: 6, eligibleFiles: 3, reportedFiles: 3,
+    ...coverage, changedFiles: 6, eligibleFiles: 3, reportedFiles: 3, reportCommentIds: [123, 456, 789],
     providerUsage: { ...coverage.providerUsage, requestsAttempted: 3 },
     byExtension: {
       '.py': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 },
@@ -112,6 +127,10 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
     AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify(mixedCoverage),
   });
   assert.equal(result.status, 0, result.output);
+  assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123, 456, 789] }) + '\n');
+  const duplicate = runGate({ AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify({ ...mixedCoverage, reportCommentIds: [123, 456, 123] }) });
+  assert.equal(duplicate.status, 1, duplicate.output);
+  assert.equal(duplicate.reviewIndex, '');
 });
 
 test('coverage gate accepts an exactly exhausted cumulative budget', () => {
@@ -137,6 +156,12 @@ test('coverage gate accepts a provider attempt for a verified zero-byte source',
 });
 
 const rejected = [
+  ['unavailable review index output file', { GITHUB_OUTPUT: '' }],
+  ['missing report index', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: undefined }) }],
+  ['report index count mismatch', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: [] }) }],
+  ['non-numeric report ID', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: ['123'] }) }],
+  ['zero report ID', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: [0] }) }],
+  ['unsafe report ID', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: [Number.MAX_SAFE_INTEGER + 1] }) }],
   ['missing provider usage evidence', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: undefined }) }],
   ['non-object provider usage evidence', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: [] }) }],
   ['provider request count differs from confirmed reports', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, requestsAttempted: 0 } }) }],
@@ -185,5 +210,6 @@ for (const [name, overrides] of rejected) {
     const result = runGate(overrides);
     assert.equal(result.status, 1, result.output);
     assert.match(result.output, /Audit coverage gate failed:/);
+    assert.equal(result.reviewIndex, '');
   });
 }

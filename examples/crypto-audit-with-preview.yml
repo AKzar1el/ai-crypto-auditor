@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Preview audit scope
         id: preview
-        uses: AKzar1el/ai-crypto-auditor@060af5920b7a80498b54aa7ec234680986ef0ca9
+        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
         with:
           scope-preview: 'true'
           include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
@@ -60,7 +60,7 @@ jobs:
     steps:
       - name: Run AI audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@060af5920b7a80498b54aa7ec234680986ef0ca9
+        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
         with:
           api-provider: gemini
           api-key: ${{ secrets.GEMINI_API_KEY }}
@@ -78,8 +78,11 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions: {}
+    outputs:
+      review_index: ${{ steps.verify.outputs.review-index }}
     steps:
       - name: Verify scope and audit outputs
+        id: verify
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
@@ -186,6 +189,18 @@ jobs:
             }
             if (!matchesProviderUsage(coverage)) {
               fail('Provider usage did not match confirmed reports or the configured cumulative source-byte budget.');
+            }
+            const ids = coverage.reportCommentIds;
+            if (!Array.isArray(ids) || ids.length !== coverage.reportedFiles
+                || !ids.every(id => Number.isSafeInteger(id) && id > 0)
+                || new Set(ids).size !== ids.length) {
+              fail('Confirmed report comment IDs were missing, invalid, duplicated or incomplete.');
+            }
+            const reviewIndex = { headSha: coverage.headSha, baseSha: coverage.baseSha, reportCommentIds: ids };
+            try {
+              require('node:fs').appendFileSync(env.GITHUB_OUTPUT, 'review-index=' + JSON.stringify(reviewIndex) + '\n', 'utf8');
+            } catch {
+              fail('Unable to publish verified review index.');
             }
             console.log('All eligible files received confirmed reports; provider usage evidence is consistent. This is not a security pass; review the findings.');
           }
