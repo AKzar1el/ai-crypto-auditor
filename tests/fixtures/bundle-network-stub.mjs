@@ -45,6 +45,7 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) chunks.push(chunk);
       const comment = JSON.parse(Buffer.concat(chunks).toString('utf8')).body;
       assert.ok(comment.includes(head) && comment.includes(previous) && comment.includes(report));
+      assert.match(comment.slice(0, comment.indexOf(report)), /single-file review; cross-file behavior, deployed state and test outcomes are not verified/i);
       assert.ok(comment.includes('[View audited source at this commit](https://github.example.invalid/example/audit/blob/' + head + '/contracts/Vault.sol)'));
       body = { id: 123, issue_url: origin + repoPath + '/issues/42', url: origin + repoPath + '/issues/comments/123', body: comment };
       status = 201;
@@ -84,6 +85,10 @@ globalThis.fetch = async (input, options) => {
   assert.ok(options.signal instanceof AbortSignal);
   assert.equal(new Headers(options.headers).get('authorization'), 'Bearer synthetic-provider-key');
   const request = JSON.parse(options.body);
+  assert.equal(request.messages[0].role, 'system');
+  assert.match(request.messages[0].content, /Impact and preconditions/);
+  assert.match(request.messages[0].content, /Verification/);
+  assert.match(request.messages[0].content, /No findings identified in the supplied file/);
   assert.deepEqual(JSON.parse(request.messages[1].content), { filename, source: code });
   return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: report } }] }), {
     status: 200, headers: { 'content-type': 'application/json' },

@@ -9,15 +9,22 @@ Automatically audits smart contracts (Solidity, Rust, Move, Go) and crypto tradi
 
 ## 📸 PR Audit Preview
 
-Here is an example of the structured security report posted directly as a comment on your Pull Request:
+The action asks every supported provider to return review-ready Markdown findings. Each finding should cite the original source, explain its impact and preconditions, propose a concrete fix and suggest a regression test. The requested format is guidance for the model, not an enforced response schema.
 
 > ### 🛡️ AI Crypto Auditor Report for `contracts/Vault.sol`
 > 
-> | Severity | Issue | Recommendation |
-> | :--- | :--- | :--- |
-> | 🔴 **CRITICAL** | **Reentrancy Vulnerability** in `withdraw()` | Implement the Checks-Effects-Interactions pattern or use `ReentrancyGuard` from OpenZeppelin. |
-> | 🟡 **MEDIUM** | Unlocked compiler version `pragma solidity ^0.8.0` | Lock the pragma to a stable release like `pragma solidity 0.8.20`. |
-> | 🟢 **INFO** | Gas Optimization: `public` function can be `external` | Change visibility of `getOwner()` to save deployment and call gas. |
+> #### HIGH - Potential reentrancy in `withdraw()`
+> **Location and evidence:** In this illustrative example, `withdraw()` makes an external call before updating the recorded balance.
+>
+> **Impact and preconditions:** A recipient capable of reentering the function could withdraw against a stale balance if no other protection prevents it. Confirm the contract's modifiers and call paths.
+>
+> **Recommendation:** Update the balance before the external call and check the return value.
+>
+> **Verification:** Add a test with a reentering recipient and assert that it cannot withdraw more than its recorded balance.
+>
+> **Scope limits:** Only the supplied file was reviewed; deployment state and external contract behavior were not verified.
+
+This is an illustrative finding, not the result of a live audit. The provider is instructed to distinguish evidence from hypotheses, avoid invented line numbers and explicitly report when it identifies no supported findings. The action adds a single-file scope disclaimer independently of the provider's text. Reviewers must validate the findings and run the recommended tests themselves; a report with no findings is not a security pass.
 
 ## How It Works
 When a Pull Request is opened or updated, this Action scans the changed files and runs a deep security audit using the Gemini LLM. It then posts detailed reviews with severity ratings directly as comments on the Pull Request.
