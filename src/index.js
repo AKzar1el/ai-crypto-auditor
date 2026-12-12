@@ -589,6 +589,7 @@ async function run() {
     let eligibleCount = 0;
     const skippedByReason = { removed: 0, unsupported: 0, excluded: 0 };
     const auditableExtensions = ['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'];
+    const byExtension = {};
     const validStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
     const seenFilenames = new Set();
     const pageSize = 100;
@@ -613,16 +614,21 @@ async function run() {
         }
         seenFilenames.add(file.filename);
         // Assign exactly one skip reason, with the same precedence as eligibility.
+        const extension = file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase();
         if (file.status === 'removed') {
           skippedByReason.removed++;
-        } else if (!auditableExtensions.includes(file.filename.substring(file.filename.lastIndexOf('.')).toLowerCase())) {
+        } else if (!auditableExtensions.includes(extension)) {
           skippedByReason.unsupported++;
         } else {
           // Both filters narrow eligibility; an explicit exclusion always wins.
           const excluded = shouldExclude(file.filename) || !shouldInclude(file.filename);
-          auditCandidates.push({ filename: file.filename, sha: file.sha, excluded });
+          auditCandidates.push({ filename: file.filename, sha: file.sha, excluded, extension });
           if (excluded) skippedByReason.excluded++;
-          else eligibleCount++;
+          else {
+            eligibleCount++;
+            byExtension[extension] ??= { eligibleFiles: 0, reportedFiles: 0 };
+            byExtension[extension].eligibleFiles++;
+          }
         }
       }
     }
@@ -641,9 +647,11 @@ async function run() {
       const overLimit = maxAuditFiles !== null && eligibleCount > maxAuditFiles;
       const emptyScopeRejected = requireEligibleFiles && eligibleCount === 0;
       const scopeAccepted = !overLimit && !emptyScopeRejected;
+      const plannedByExtension = Object.fromEntries(Object.entries(byExtension).map(([extension, counts]) =>
+        [extension, { eligibleFiles: counts.eligibleFiles }]));
       const plan = {
         headSha, baseSha, changedFiles: expectedFileCount, eligibleFiles: eligibleCount,
-        skippedFiles, skippedByReason, maxAuditFiles, maxSourceBytes,
+        skippedFiles, skippedByReason, byExtension: plannedByExtension, maxAuditFiles, maxSourceBytes,
         maxTotalSourceBytes: sourceByteLimit, requireEligibleFiles, scopeAccepted,
       };
       core.setOutput('audit-plan', JSON.stringify(plan));
@@ -664,6 +672,12 @@ async function run() {
           `| Maximum eligible files | ${maxAuditFiles ?? 'Not configured'} |`,
           `| Per-file source-byte limit | ${maxSourceBytes ?? 'Not configured'} |`,
           `| Total source-byte limit | ${sourceByteLimit ?? 'Not configured'} |`, '',
+          ...(eligibleCount > 0 ? [
+            '### Eligible files by extension', '',
+            '| Extension | Eligible |', '| --- | ---: |',
+            ...Object.entries(plannedByExtension).map(([extension, counts]) =>
+              `| ${extension} | ${counts.eligibleFiles} |`), '',
+          ] : []),
           'No full source blobs were retrieved, no provider was contacted, and no audit reports were published. Source-byte limits and blob identity have not been evaluated. This is not audit coverage.', '',
         ].join('\n');
         try {
@@ -831,6 +845,7 @@ ${auditReport}
 
         confirmedCommentIds.add(commentId);
         reportedAudits++;
+        byExtension[file.extension].reportedFiles++;
         publishedSinceSnapshot = true;
         core.info(`Audit report posted for ${displayFilename}`);
       } catch (err) {
@@ -848,6 +863,8 @@ ${auditReport}
       throw new Error('Audit coverage counts are inconsistent; verified coverage was not emitted.');
     }
     core.info(`Audit coverage: ${reportedAudits} reported, ${failedAudits} failed, ${skippedAudits} skipped, ${expectedFileCount} changed files.`);
+    const verifiedByExtension = Object.fromEntries(Object.entries(byExtension).map(([extension, counts]) =>
+      [extension, { ...counts, failedFiles: counts.eligibleFiles - counts.reportedFiles }]));
     // Publish one atomic, revision-bound result only after the final snapshot check.
     const coverage = {
       headSha,
@@ -858,6 +875,7 @@ ${auditReport}
       skippedFiles: skippedAudits,
       eligibleFiles: eligibleCount,
       skippedByReason,
+      byExtension: verifiedByExtension,
       failedByStage,
       providerUsage: { requestsAttempted, sourceBytesAttempted, sourceByteLimit, remainingSourceBytes }
     };
@@ -916,6 +934,12 @@ ${auditReport}
         `| Source-byte limit | ${coverage.providerUsage.sourceByteLimit ?? 'Not configured'} |`,
         `| Remaining source-byte budget | ${coverage.providerUsage.remainingSourceBytes ?? 'Not configured'} |`,
         '',
+        ...(eligibleCount > 0 ? [
+          '### Verified coverage by extension', '',
+          '| Extension | Eligible | Reported | Failed |', '| --- | ---: | ---: | ---: |',
+          ...Object.entries(verifiedByExtension).map(([extension, counts]) =>
+            `| ${extension} | ${counts.eligibleFiles} | ${counts.reportedFiles} | ${counts.failedFiles} |`), '',
+        ] : []),
         'Failure stages identify where an eligible audit stopped; see job errors for the specific reason.',
         '',
         'Provider usage counts attempted disclosures of verified source bytes, including failed requests. It does not measure delivery, tokens, or cost.',
