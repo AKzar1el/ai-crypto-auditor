@@ -47,7 +47,10 @@ function runGate(overrides = {}) {
         EXPECTED_BASE: baseSha,
         SCOPE_RESULT: 'success',
         AUDIT_RESULT: 'success',
+        AUDIT_MAX_FILES: '25',
+        AUDIT_MAX_SOURCE_BYTES: '65536',
         AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144',
+        AUDIT_REQUIRE_ELIGIBLE_FILES: 'false',
         AUDIT_PLAN: JSON.stringify(plan),
         AUDIT_COVERAGE: JSON.stringify(coverage),
         GITHUB_OUTPUT: output,
@@ -188,7 +191,7 @@ test('review handoff bounds navigation while preserving the complete verified in
     byExtension: { '.sol': { eligibleFiles: 201, reportedFiles: 201, failedFiles: 0 } },
     providerUsage: { ...coverage.providerUsage, requestsAttempted: 201 },
   };
-  const result = runGate({ AUDIT_PLAN: JSON.stringify(largePlan), AUDIT_COVERAGE: JSON.stringify(largeCoverage) });
+  const result = runGate({ AUDIT_MAX_FILES: '300', AUDIT_PLAN: JSON.stringify(largePlan), AUDIT_COVERAGE: JSON.stringify(largeCoverage) });
   assert.equal(result.status, 0, result.output);
   assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: ids }) + '\n');
   assert.equal((result.summary.match(/#issuecomment-/g) || []).length, 200);
@@ -198,7 +201,11 @@ test('review handoff bounds navigation while preserving the complete verified in
 
 test('coverage gate accepts an exactly exhausted cumulative budget', () => {
   const usage = { ...coverage.providerUsage, sourceBytesAttempted: 262144, remainingSourceBytes: 0 };
-  const result = runGate({ AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }) });
+  const result = runGate({
+    AUDIT_MAX_SOURCE_BYTES: '262144',
+    AUDIT_PLAN: JSON.stringify({ ...plan, maxSourceBytes: 262144 }),
+    AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }),
+  });
   assert.equal(result.status, 0, result.output);
 });
 
@@ -218,7 +225,24 @@ test('coverage gate accepts a provider attempt for a verified zero-byte source',
   assert.equal(result.status, 0, result.output);
 });
 
+test('coverage gate accepts matching unlimited file limits and required eligibility', () => {
+  const result = runGate({
+    AUDIT_MAX_FILES: '', AUDIT_MAX_SOURCE_BYTES: '', AUDIT_REQUIRE_ELIGIBLE_FILES: 'true',
+    AUDIT_PLAN: JSON.stringify({ ...plan, maxAuditFiles: null, maxSourceBytes: null, requireEligibleFiles: true }),
+  });
+  assert.equal(result.status, 0, result.output);
+});
+
 const rejected = [
+  ['scope file limit differs from configuration', { AUDIT_PLAN: JSON.stringify({ ...plan, maxAuditFiles: 99 }) }],
+  ['scope per-file byte limit differs from configuration', { AUDIT_PLAN: JSON.stringify({ ...plan, maxSourceBytes: null }) }],
+  ['scope eligibility policy differs from configuration', { AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' }],
+  ['zero scope contradicts required eligibility', { AUDIT_REQUIRE_ELIGIBLE_FILES: 'true', AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
+  ['accepted scope exceeds configured file limit', { AUDIT_MAX_FILES: '1', AUDIT_PLAN: JSON.stringify({ ...plan, maxAuditFiles: 1, changedFiles: 5, eligibleFiles: 2, byExtension: { '.sol': { eligibleFiles: 2 } } }), AUDIT_COVERAGE: JSON.stringify({ ...coverage, changedFiles: 5, eligibleFiles: 2, reportedFiles: 2, reportCommentIds: [123, 124], byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 2, failedFiles: 0 } }, providerUsage: { ...coverage.providerUsage, requestsAttempted: 2 } }) }],
+  ['provider aggregate cannot fit within the per-file byte limit', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: { ...coverage.providerUsage, sourceBytesAttempted: 65537, remainingSourceBytes: 196607 } }) }],
+  ['invalid configured file limit', { AUDIT_MAX_FILES: '0' }],
+  ['invalid configured per-file byte limit', { AUDIT_MAX_SOURCE_BYTES: ' ' }],
+  ['invalid configured eligibility policy', { AUDIT_REQUIRE_ELIGIBLE_FILES: 'yes' }],
   ['unavailable review index output file', { GITHUB_OUTPUT: '' }],
   ['missing report index', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: undefined }) }],
   ['report index count mismatch', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: [] }) }],

@@ -136,17 +136,33 @@ jobs:
             try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
             catch { console.warn('Unable to write the review handoff summary; verified outputs are unchanged.'); }
           };
-          // The same shared environment value configures both action jobs.
-          const rawBudget = env.AUDIT_MAX_TOTAL_SOURCE_BYTES ?? '';
-          const expectedBudget = rawBudget === '' ? null : Number(rawBudget);
-          if (rawBudget !== '' && (!Number.isSafeInteger(expectedBudget) || expectedBudget < 1
-              || String(expectedBudget) !== rawBudget.trim())) {
-            fail('Invalid configured cumulative source-byte budget.');
+          // Both action jobs use these shared workflow-level policy values.
+          const parseLimit = (raw, label) => {
+            if (raw === '') return null;
+            const limit = Number(raw);
+            if (!Number.isSafeInteger(limit) || limit < 1 || String(limit) !== raw.trim()) {
+              fail('Invalid configured ' + label + '.');
+            }
+            return limit;
+          };
+          const expectedMaxFiles = parseLimit(env.AUDIT_MAX_FILES ?? '', 'file-count limit');
+          const expectedMaxSourceBytes = parseLimit(env.AUDIT_MAX_SOURCE_BYTES ?? '', 'per-file source-byte limit');
+          const expectedBudget = parseLimit(env.AUDIT_MAX_TOTAL_SOURCE_BYTES ?? '', 'cumulative source-byte budget');
+          const rawEligibility = env.AUDIT_REQUIRE_ELIGIBLE_FILES ?? '';
+          const eligibility = rawEligibility.trim().toLowerCase();
+          if (rawEligibility !== '' && eligibility !== 'true' && eligibility !== 'false') {
+            fail('Invalid configured required-eligibility policy.');
           }
+          const expectedRequireEligible = eligibility === 'true';
           const matchesProviderUsage = (coverage) => {
             const usage = coverage.providerUsage;
             if (!isObject(usage) || usage.requestsAttempted !== coverage.reportedFiles
                 || !isByteCount(usage.sourceBytesAttempted) || usage.sourceByteLimit !== expectedBudget) {
+              return false;
+            }
+            // Aggregate evidence can disprove a per-file bound, but cannot prove every individual size.
+            if (expectedMaxSourceBytes !== null
+                && BigInt(usage.sourceBytesAttempted) > BigInt(expectedMaxSourceBytes) * BigInt(usage.requestsAttempted)) {
               return false;
             }
             if (expectedBudget === null) return usage.remainingSourceBytes === null;
@@ -192,6 +208,14 @@ jobs:
           if (plan.maxTotalSourceBytes !== expectedBudget) {
             fail('Scope plan did not match the configured cumulative source-byte budget.');
           }
+          if (plan.maxAuditFiles !== expectedMaxFiles || plan.maxSourceBytes !== expectedMaxSourceBytes
+              || plan.requireEligibleFiles !== expectedRequireEligible) {
+            fail('Scope plan did not match the configured file limits or required-eligibility policy.');
+          }
+          if ((expectedMaxFiles !== null && plan.eligibleFiles > expectedMaxFiles)
+              || (expectedRequireEligible && plan.eligibleFiles === 0)) {
+            fail('Accepted scope contradicted the configured eligibility policy.');
+          }
 
           if (!isExtensionScope(plan)) {
             fail('Scope plan did not contain valid per-extension eligible counts.');
@@ -221,7 +245,7 @@ jobs:
               fail('Not every eligible file received a confirmed report.');
             }
             if (!matchesProviderUsage(coverage)) {
-              fail('Provider usage did not match confirmed reports or the configured cumulative source-byte budget.');
+              fail('Provider usage did not match confirmed reports or the configured source-byte limits.');
             }
             const ids = coverage.reportCommentIds;
             if (!Array.isArray(ids) || ids.length !== coverage.reportedFiles
