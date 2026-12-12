@@ -86,6 +86,7 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_PR_NUMBER: ${{ github.event.pull_request.number }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           AUDIT_RESULT: ${{ needs.audit.result }}
           AUDIT_PLAN: ${{ needs.scope.outputs.plan }}
@@ -104,6 +105,37 @@ jobs:
           const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
           const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 3000;
           const isByteCount = value => Number.isSafeInteger(value) && value >= 0;
+          const prWebUrl = () => {
+            let server;
+            try { server = new URL(env.GITHUB_SERVER_URL); } catch { return null; }
+            const parts = (env.GITHUB_REPOSITORY || '').split('/');
+            const number = env.EXPECTED_PR_NUMBER || '';
+            if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(server.origin)
+                || server.username || server.password || server.pathname !== '/' || server.search || server.hash
+                || parts.length !== 2 || !parts.every(part => /^[a-z0-9_.-]+$/i.test(part) && part !== '.' && part !== '..')
+                || !/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(Number(number))) return null;
+            return `${server.origin}/${parts.join('/')}/pull/${number}`;
+          };
+          const writeReviewSummary = (head, base, ids) => {
+            if (!env.GITHUB_STEP_SUMMARY) return;
+            const lines = ['## Verified audit review handoff', '', `Head: \`${head}\``, `Base: \`${base}\``, ''];
+            if (ids.length === 0) {
+              lines.push('No eligible files; no audit performed. This is not a security pass.');
+            } else {
+              lines.push(`${ids.length} confirmed report(s). Review the findings and validate recommended fixes before approving the PR. This is not a security pass.`, '');
+              const url = prWebUrl();
+              if (!url) {
+                lines.push('Review links unavailable; use the verified review index and trusted pull request context.');
+              } else {
+                lines.push(`[Open pull request discussion](${url})`, '');
+                // Keep the summary bounded; the machine-readable index retains every ID.
+                ids.slice(0, 200).forEach((id, i) => lines.push(`- [Report ${i + 1}](${url}#issuecomment-${id})`));
+                if (ids.length > 200) lines.push('', `Showing the first 200 of ${ids.length} reports. Use the complete review index for the remaining reports.`);
+              }
+            }
+            try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
+            catch { console.warn('Unable to write the review handoff summary; verified outputs are unchanged.'); }
+          };
           // The same shared environment value configures both action jobs.
           const rawBudget = env.AUDIT_MAX_TOTAL_SOURCE_BYTES ?? '';
           const expectedBudget = rawBudget === '' ? null : Number(rawBudget);
@@ -170,6 +202,7 @@ jobs:
               fail('Unexpected audit outcome for a zero-eligible scope.');
             }
             console.log('No eligible files; no audit performed. This is not a security pass.');
+            writeReviewSummary(plan.headSha, plan.baseSha, []);
           } else {
             if (env.AUDIT_RESULT !== 'success') {
               fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.');
@@ -202,6 +235,7 @@ jobs:
             } catch {
               fail('Unable to publish verified review index.');
             }
+            writeReviewSummary(coverage.headSha, coverage.baseSha, ids);
             console.log('All eligible files received confirmed reports; provider usage evidence is consistent. This is not a security pass; review the findings.');
           }
           AUDIT_COVERAGE_JS

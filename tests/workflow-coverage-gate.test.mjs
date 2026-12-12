@@ -35,7 +35,9 @@ function runGate(overrides = {}) {
   assert.ok(script, 'The copy-ready workflow must include the executable coverage gate');
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-gate-'));
   const output = join(root, 'output');
+  const summary = join(root, 'summary');
   writeFileSync(output, '', { flag: 'wx' });
+  writeFileSync(summary, '', { flag: 'wx' });
   try {
     const result = spawnSync(process.execPath, ['-'], {
       input: script.replace(/^ {10}/gm, ''),
@@ -49,6 +51,10 @@ function runGate(overrides = {}) {
         AUDIT_PLAN: JSON.stringify(plan),
         AUDIT_COVERAGE: JSON.stringify(coverage),
         GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_SERVER_URL: 'https://github.com',
+        GITHUB_REPOSITORY: 'example/contracts',
+        EXPECTED_PR_NUMBER: '42',
         ...overrides,
       },
       encoding: 'utf8',
@@ -57,9 +63,10 @@ function runGate(overrides = {}) {
     });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
-    return { status: result.status, output: result.stdout + result.stderr, reviewIndex: readFileSync(output, 'utf8') };
+    return { status: result.status, output: result.stdout + result.stderr, reviewIndex: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
   } finally {
     unlinkSync(output);
+    unlinkSync(summary);
     rmdirSync(root);
   }
 }
@@ -83,6 +90,7 @@ test('copy-ready coverage gate runs regardless of dependency results and needs n
   for (const [name, expression] of Object.entries({
     EXPECTED_HEAD: 'github.event.pull_request.head.sha',
     EXPECTED_BASE: 'github.event.pull_request.base.sha',
+    EXPECTED_PR_NUMBER: 'github.event.pull_request.number',
     SCOPE_RESULT: 'needs.scope.result',
     AUDIT_RESULT: 'needs.audit.result',
     AUDIT_PLAN: 'needs.scope.outputs.plan',
@@ -99,6 +107,11 @@ test('coverage gate accepts confirmed reports for every eligible file', () => {
   assert.match(result.output, /All eligible files received confirmed reports/);
   assert.match(result.output, /not a security pass/);
   assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123] }) + '\n');
+  assert.match(result.summary, /Verified audit review handoff/);
+  assert.match(result.summary, /not a security pass/i);
+  assert.ok(result.summary.includes(headSha));
+  assert.ok(result.summary.includes(baseSha));
+  assert.ok(result.summary.includes('[Report 1](https://github.com/example/contracts/pull/42#issuecomment-123)'));
 });
 
 test('coverage gate accepts a verified zero-eligible plan with an intentionally skipped audit', () => {
@@ -108,6 +121,8 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /No eligible files; no audit performed/);
   assert.equal(result.reviewIndex, '');
+  assert.match(result.summary, /No eligible files; no audit performed/);
+  assert.doesNotMatch(result.summary, /#issuecomment-/);
 });
 
 test('coverage gate accepts a mixed-language scope regardless of extension order', () => {
@@ -128,9 +143,57 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   });
   assert.equal(result.status, 0, result.output);
   assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123, 456, 789] }) + '\n');
+  assert.ok(result.summary.includes('[Report 3](https://github.com/example/contracts/pull/42#issuecomment-789)'));
   const duplicate = runGate({ AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify({ ...mixedCoverage, reportCommentIds: [123, 456, 123] }) });
   assert.equal(duplicate.status, 1, duplicate.output);
   assert.equal(duplicate.reviewIndex, '');
+  assert.equal(duplicate.summary, '');
+});
+
+test('review handoff uses the configured HTTPS enterprise origin', () => {
+  const result = runGate({ GITHUB_SERVER_URL: 'https://git.example.test:8443' });
+  assert.equal(result.status, 0, result.output);
+  assert.ok(result.summary.includes('https://git.example.test:8443/example/contracts/pull/42#issuecomment-123'));
+});
+
+test('unsafe link context omits navigation without invalidating the verified index', () => {
+  for (const overrides of [
+    { GITHUB_SERVER_URL: 'https://github.com@evil.example' },
+    { GITHUB_REPOSITORY: 'example/contracts)\n# injected' },
+    { EXPECTED_PR_NUMBER: '42#injected' },
+  ]) {
+    const result = runGate(overrides);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.reviewIndex, /reportCommentIds/);
+    assert.match(result.summary, /Review links unavailable/);
+    assert.doesNotMatch(result.summary, /#issuecomment-|evil\.example|injected/);
+  }
+});
+
+test('review handoff remains optional when the summary file is unavailable', () => {
+  const result = runGate({ GITHUB_STEP_SUMMARY: '' });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.reviewIndex, /reportCommentIds/);
+  assert.equal(result.summary, '');
+});
+
+test('review handoff bounds navigation while preserving the complete verified index', () => {
+  const ids = Array.from({ length: 201 }, (_, i) => i + 1);
+  const largePlan = {
+    ...plan, changedFiles: 204, eligibleFiles: 201, maxAuditFiles: 300,
+    byExtension: { '.sol': { eligibleFiles: 201 } },
+  };
+  const largeCoverage = {
+    ...coverage, changedFiles: 204, eligibleFiles: 201, reportedFiles: 201, reportCommentIds: ids,
+    byExtension: { '.sol': { eligibleFiles: 201, reportedFiles: 201, failedFiles: 0 } },
+    providerUsage: { ...coverage.providerUsage, requestsAttempted: 201 },
+  };
+  const result = runGate({ AUDIT_PLAN: JSON.stringify(largePlan), AUDIT_COVERAGE: JSON.stringify(largeCoverage) });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: ids }) + '\n');
+  assert.equal((result.summary.match(/#issuecomment-/g) || []).length, 200);
+  assert.match(result.summary, /Showing the first 200 of 201 reports/);
+  assert.doesNotMatch(result.summary, /#issuecomment-201\)/);
 });
 
 test('coverage gate accepts an exactly exhausted cumulative budget', () => {
@@ -211,5 +274,6 @@ for (const [name, overrides] of rejected) {
     assert.equal(result.status, 1, result.output);
     assert.match(result.output, /Audit coverage gate failed:/);
     assert.equal(result.reviewIndex, '');
+    assert.equal(result.summary, '');
   });
 }
