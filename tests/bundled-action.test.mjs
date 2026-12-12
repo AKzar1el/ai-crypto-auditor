@@ -145,19 +145,31 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
   const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const gate = workflow.match(/^          node <<'AUDIT_COVERAGE_JS'\n([\s\S]*?)^          AUDIT_COVERAGE_JS$/m);
   assert.ok(gate, 'Missing executable workflow coverage gate');
-  const result = spawnSync(process.execPath, ['-'], {
-    input: gate[1].replace(/^ {10}/gm, ''),
-    env: {
-      ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha,
-      SCOPE_RESULT: 'success', AUDIT_RESULT: 'success',
-      AUDIT_MAX_TOTAL_SOURCE_BYTES: limits['INPUT_MAX-TOTAL-SOURCE-BYTES'],
-      AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
-      AUDIT_COVERAGE: JSON.stringify(audit.outputs['audit-coverage']),
-    },
-    encoding: 'utf8', timeout: 5000, windowsHide: true,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /All eligible files received confirmed reports/);
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-gate-smoke-'));
+  const output = join(root, 'output');
+  writeFileSync(output, '', { flag: 'wx' });
+  try {
+    const result = spawnSync(process.execPath, ['-'], {
+      input: gate[1].replace(/^ {10}/gm, ''),
+      env: {
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha,
+        SCOPE_RESULT: 'success', AUDIT_RESULT: 'success',
+        AUDIT_MAX_TOTAL_SOURCE_BYTES: limits['INPUT_MAX-TOTAL-SOURCE-BYTES'],
+        AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
+        AUDIT_COVERAGE: JSON.stringify(audit.outputs['audit-coverage']),
+        GITHUB_OUTPUT: output,
+      },
+      encoding: 'utf8', timeout: 5000, windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /All eligible files received confirmed reports/);
+    assert.equal(readFileSync(output, 'utf8'), 'review-index=' + JSON.stringify({
+      headSha, baseSha, reportCommentIds: [123],
+    }) + '\n');
+  } finally {
+    unlinkSync(output);
+    rmdirSync(root);
+  }
 });
