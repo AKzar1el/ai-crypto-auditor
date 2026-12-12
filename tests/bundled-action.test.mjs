@@ -122,7 +122,7 @@ test('bundled action publishes a confirmed audit and writes runner coverage and 
     'GET ' + api + '/pulls/42',
   ]);
   assert.deepEqual(result.outputs, { 'audit-coverage': {
-    ...counts, reportedFiles: 1, failedFiles: 0,
+    ...counts, reportedFiles: 1, failedFiles: 0, reportCommentIds: [123],
     byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
     failedByStage: { preProvider: 0, provider: 0, publication: 0 },
     providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },

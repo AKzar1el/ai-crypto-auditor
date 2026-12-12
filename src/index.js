@@ -871,6 +871,7 @@ ${auditReport}
       baseSha,
       changedFiles: expectedFileCount,
       reportedFiles: reportedAudits,
+      reportCommentIds: Array.from(confirmedCommentIds),
       failedFiles: failedAudits,
       skippedFiles: skippedAudits,
       eligibleFiles: eligibleCount,
