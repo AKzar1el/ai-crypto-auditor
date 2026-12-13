@@ -79,18 +79,56 @@ Socket.prototype.connect = function (...args) {
 globalThis.fetch = async (input, options) => {
   const target = String(input);
   calls.push(options.method + ' ' + target);
-  assert.equal(target, 'https://api.openai.com/v1/chat/completions');
   assert.equal(options.method, 'POST');
   assert.equal(options.redirect, 'error');
   assert.ok(options.signal instanceof AbortSignal);
-  assert.equal(new Headers(options.headers).get('authorization'), 'Bearer synthetic-provider-key');
+  const provider = process.env['INPUT_API-PROVIDER'];
+  const model = process.env['INPUT_MODEL'];
+  const headers = new Headers(options.headers);
+  assert.ok(!JSON.stringify([...headers]).includes('synthetic-github-token'));
+  assert.doesNotMatch(options.body, /synthetic-(?:github-token|provider-key)/);
   const request = JSON.parse(options.body);
-  assert.equal(request.messages[0].role, 'system');
-  assert.match(request.messages[0].content, /Impact and preconditions/);
-  assert.match(request.messages[0].content, /Verification/);
-  assert.match(request.messages[0].content, /No findings identified in the supplied file/);
-  assert.deepEqual(JSON.parse(request.messages[1].content), { filename, source: code });
-  return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: report } }] }), {
+  let instructions, data, response;
+  if (provider === 'gemini') {
+    assert.equal(target, 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent');
+    assert.equal(headers.get('x-goog-api-key'), 'synthetic-provider-key');
+    assert.equal(headers.get('authorization'), null);
+    assert.equal(request.contents[0].role, 'user');
+    instructions = request.systemInstruction.parts[0].text;
+    data = request.contents[0].parts[0].text;
+    response = { candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: report }] } }] };
+  } else if (provider === 'anthropic') {
+    assert.equal(target, 'https://api.anthropic.com/v1/messages');
+    assert.equal(headers.get('x-api-key'), 'synthetic-provider-key');
+    assert.equal(headers.get('anthropic-version'), '2023-06-01');
+    assert.equal(headers.get('authorization'), null);
+    assert.equal(request.model, model);
+    assert.equal(request.messages[0].role, 'user');
+    instructions = request.system;
+    data = request.messages[0].content;
+    response = { stop_reason: 'end_turn', role: 'assistant', type: 'message', content: [{ type: 'text', text: report }] };
+  } else {
+    const endpoints = {
+      openai: 'https://api.openai.com/v1/chat/completions',
+      deepseek: 'https://api.deepseek.com/v1/chat/completions',
+      groq: 'https://api.groq.com/openai/v1/chat/completions',
+      openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+    };
+    assert.ok(Object.hasOwn(endpoints, provider));
+    assert.equal(target, endpoints[provider]);
+    assert.equal(headers.get('authorization'), 'Bearer synthetic-provider-key');
+    if (model) assert.equal(request.model, model);
+    assert.equal(request.messages[0].role, 'system');
+    assert.equal(request.messages[1].role, 'user');
+    instructions = request.messages[0].content;
+    data = request.messages[1].content;
+    response = { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: report } }] };
+  }
+  assert.match(instructions, /Impact and preconditions/);
+  assert.match(instructions, /Verification/);
+  assert.match(instructions, /No findings identified in the supplied file/);
+  assert.deepEqual(JSON.parse(data), { filename, source: code });
+  return new Response(JSON.stringify(response), {
     status: 200, headers: { 'content-type': 'application/json' },
   });
 };
