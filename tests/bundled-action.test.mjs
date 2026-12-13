@@ -165,9 +165,17 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /All eligible files received confirmed reports/);
-    assert.equal(readFileSync(output, 'utf8'), 'review-index=' + JSON.stringify({
-      headSha, baseSha, reportCommentIds: [123],
-    }) + '\n');
+    const lines = readFileSync(output, 'utf8').trimEnd().split('\n');
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].startsWith('coverage-evidence='));
+    assert.deepEqual(JSON.parse(lines[0].slice('coverage-evidence='.length)), {
+      schemaVersion: 1, outcome: 'reports_confirmed', ...counts, reportedFiles: 1,
+      byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
+      limits: { maxAuditFiles: null, maxSourceBytes: null, maxTotalSourceBytes: 100, requireEligibleFiles: false },
+      providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },
+      reportCommentIds: [123],
+    });
+    assert.equal(lines[1], 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123] }));
   } finally {
     unlinkSync(output);
     rmdirSync(root);

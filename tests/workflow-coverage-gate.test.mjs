@@ -66,7 +66,11 @@ function runGate(overrides = {}) {
     });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
-    return { status: result.status, output: result.stdout + result.stderr, reviewIndex: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
+    const rawOutputs = readFileSync(output, 'utf8');
+    const lines = rawOutputs.split('\n');
+    const reviewIndex = lines.find(line => line.startsWith('review-index='));
+    const evidence = lines.find(line => line.startsWith('coverage-evidence='));
+    return { status: result.status, output: result.stdout + result.stderr, rawOutputs, reviewIndex: reviewIndex ? reviewIndex + '\n' : '', evidence: evidence ? JSON.parse(evidence.slice('coverage-evidence='.length)) : undefined, summary: readFileSync(summary, 'utf8') };
   } finally {
     unlinkSync(output);
     unlinkSync(summary);
@@ -89,6 +93,7 @@ test('copy-ready coverage gate runs regardless of dependency results and needs n
   assert.match(gate, /if: \$\{\{ always\(\) \}\}/);
   assert.match(gate, /permissions: \{\}/);
   assert.match(gate, /review_index: \$\{\{ steps\.verify\.outputs\.review-index \}\}/);
+  assert.match(gate, /coverage_evidence: \$\{\{ steps\.verify\.outputs\.coverage-evidence \}\}/);
   assert.match(gate, /- name: Verify scope and audit outputs\n        id: verify/);
   for (const [name, expression] of Object.entries({
     EXPECTED_HEAD: 'github.event.pull_request.head.sha',
@@ -115,6 +120,14 @@ test('coverage gate accepts confirmed reports for every eligible file', () => {
   assert.ok(result.summary.includes(headSha));
   assert.ok(result.summary.includes(baseSha));
   assert.ok(result.summary.includes('[Report 1](https://github.com/example/contracts/pull/42#issuecomment-123)'));
+  assert.deepEqual(result.evidence, {
+    schemaVersion: 1, outcome: 'reports_confirmed', headSha, baseSha,
+    changedFiles: 4, eligibleFiles: 1, skippedFiles: 3, reportedFiles: 1,
+    skippedByReason: counts.skippedByReason,
+    byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
+    limits: { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false },
+    providerUsage: coverage.providerUsage, reportCommentIds: [123],
+  });
 });
 
 test('coverage gate accepts a verified zero-eligible plan with an intentionally skipped audit', () => {
@@ -124,6 +137,13 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /No eligible files; no audit performed/);
   assert.equal(result.reviewIndex, '');
+  assert.deepEqual(result.evidence, {
+    schemaVersion: 1, outcome: 'no_eligible_files', headSha, baseSha,
+    changedFiles: 4, eligibleFiles: 0, skippedFiles: 4, reportedFiles: 0,
+    skippedByReason: emptyPlan.skippedByReason, byExtension: {},
+    limits: { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false },
+    providerUsage: null, reportCommentIds: [],
+  });
   assert.match(result.summary, /No eligible files; no audit performed/);
   assert.doesNotMatch(result.summary, /#issuecomment-/);
 });
@@ -150,6 +170,7 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   const duplicate = runGate({ AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify({ ...mixedCoverage, reportCommentIds: [123, 456, 123] }) });
   assert.equal(duplicate.status, 1, duplicate.output);
   assert.equal(duplicate.reviewIndex, '');
+  assert.equal(duplicate.rawOutputs, '');
   assert.match(duplicate.summary, /Audit coverage not verified/);
   assert.match(duplicate.summary, /Confirmed report comment IDs were missing, invalid, duplicated or incomplete/);
   assert.doesNotMatch(duplicate.summary, /Verified audit review handoff|#issuecomment-/);
@@ -196,6 +217,7 @@ test('review handoff bounds navigation while preserving the complete verified in
   const result = runGate({ AUDIT_MAX_FILES: '300', AUDIT_PLAN: JSON.stringify(largePlan), AUDIT_COVERAGE: JSON.stringify(largeCoverage) });
   assert.equal(result.status, 0, result.output);
   assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: ids }) + '\n');
+  assert.deepEqual(result.evidence.reportCommentIds, ids);
   assert.equal((result.summary.match(/#issuecomment-/g) || []).length, 200);
   assert.match(result.summary, /Showing the first 200 of 201 reports/);
   assert.doesNotMatch(result.summary, /#issuecomment-201\)/);
@@ -235,6 +257,19 @@ test('coverage gate accepts matching unlimited file limits and required eligibil
   assert.equal(result.status, 0, result.output);
 });
 
+test('coverage evidence projects only validated aggregate fields, not unknown action data', () => {
+  const marker = 'PRIVATE_TEST_MARKER';
+  const result = runGate({
+    AUDIT_PLAN: JSON.stringify({ ...plan, source: marker, skippedByReason: { ...counts.skippedByReason, private: marker }, byExtension: { '.sol': { eligibleFiles: 1, filename: marker } } }),
+    AUDIT_COVERAGE: JSON.stringify({ ...coverage, body: marker, providerUsage: { ...coverage.providerUsage, private: marker } }),
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.ok(result.evidence);
+  assert.doesNotMatch(result.rawOutputs, /PRIVATE_TEST_MARKER/);
+  assert.deepEqual(result.evidence.skippedByReason, counts.skippedByReason);
+  assert.deepEqual(result.evidence.providerUsage, coverage.providerUsage);
+});
+
 const rejected = [
   ['scope file limit differs from configuration', { AUDIT_PLAN: JSON.stringify({ ...plan, maxAuditFiles: 99 }) }],
   ['scope per-file byte limit differs from configuration', { AUDIT_PLAN: JSON.stringify({ ...plan, maxSourceBytes: null }) }],
@@ -246,6 +281,7 @@ const rejected = [
   ['invalid configured per-file byte limit', { AUDIT_MAX_SOURCE_BYTES: ' ' }],
   ['invalid configured eligibility policy', { AUDIT_REQUIRE_ELIGIBLE_FILES: 'yes' }],
   ['unavailable review index output file', { GITHUB_OUTPUT: '' }],
+  ['unavailable evidence output file on zero scope', { GITHUB_OUTPUT: '', AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }],
   ['missing report index', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: undefined }) }],
   ['report index count mismatch', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: [] }) }],
   ['non-numeric report ID', { AUDIT_COVERAGE: JSON.stringify({ ...coverage, reportCommentIds: ['123'] }) }],
@@ -300,6 +336,7 @@ for (const [name, overrides] of rejected) {
     assert.equal(result.status, 1, result.output);
     assert.match(result.output, /Audit coverage gate failed:/);
     assert.equal(result.reviewIndex, '');
+    assert.equal(result.rawOutputs, '');
     assert.match(result.summary, /Audit coverage not verified/);
     const reason = result.output.match(/Audit coverage gate failed: ([^\r\n]+)/)[1];
     assert.ok(result.summary.includes(reason));
