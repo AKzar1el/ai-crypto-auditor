@@ -166,6 +166,7 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
       env: {
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha,
+        EXPECTED_PR_NUMBER: '42', GITHUB_SERVER_URL: 'https://github.example.invalid', GITHUB_REPOSITORY: 'example/audit',
         SCOPE_RESULT: 'success', AUDIT_RESULT: 'success',
         AUDIT_MAX_TOTAL_SOURCE_BYTES: limits['INPUT_MAX-TOTAL-SOURCE-BYTES'],
         AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
@@ -182,6 +183,7 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
     assert.ok(lines[0].startsWith('coverage-evidence='));
     assert.deepEqual(JSON.parse(lines[0].slice('coverage-evidence='.length)), {
       schemaVersion: 1, outcome: 'reports_confirmed', ...counts, reportedFiles: 1,
+      pullRequestUrl: 'https://github.example.invalid/example/audit/pull/42',
       byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
       limits: { maxAuditFiles: null, maxSourceBytes: null, maxTotalSourceBytes: 100, requireEligibleFiles: false },
       providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },

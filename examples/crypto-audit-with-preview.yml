@@ -219,6 +219,7 @@ jobs:
               outcome: coverage ? 'reports_confirmed' : 'no_eligible_files',
               headSha: plan.headSha,
               baseSha: plan.baseSha,
+              pullRequestUrl: prWebUrl(),
               changedFiles: plan.changedFiles,
               eligibleFiles: plan.eligibleFiles,
               skippedFiles: plan.skippedFiles,
