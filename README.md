@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/github/license/AKzar1el/ai-crypto-auditor)](https://github.com/AKzar1el/ai-crypto-auditor/blob/main/LICENSE)
 [![Stars](https://img.shields.io/github/stars/AKzar1el/ai-crypto-auditor?style=social)](https://github.com/AKzar1el/ai-crypto-auditor/stargazers)
 
-Automatically audits smart contracts (Solidity, Rust, Move, Go) and crypto trading scripts for security vulnerabilities, logic issues, and gas optimizations using Gemini AI on every Pull Request.
+Automatically audits smart contracts (Solidity, Rust, Move, Go) and crypto trading scripts for security vulnerabilities, logic issues, and gas optimizations using your configured AI provider on every Pull Request.
 
 ## 📸 PR Audit Preview
 
@@ -27,7 +27,7 @@ The action asks every supported provider to return review-ready Markdown finding
 This is an illustrative finding, not the result of a live audit. The provider is instructed to distinguish evidence from hypotheses, avoid invented line numbers and explicitly report when it identifies no supported findings. The action adds a single-file scope disclaimer independently of the provider's text. Reviewers must validate the findings and run the recommended tests themselves; a report with no findings is not a security pass.
 
 ## How It Works
-When a Pull Request is opened or updated, this Action scans the changed files and runs a deep security audit using the Gemini LLM. It then posts detailed reviews with severity ratings directly as comments on the Pull Request.
+When a Pull Request is opened or updated, this Action scans the eligible changed files and requests a security audit from the configured AI provider. It then posts review findings directly as comments on the Pull Request.
 
 If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
 
@@ -147,6 +147,27 @@ For downstream review or audit-record workflows, the same revision-verified `aud
 ### 1. Configure the provider
 Add your Gemini API key as an Actions repository secret named `GEMINI_API_KEY`. Create an Actions repository variable named `GEMINI_MODEL` containing a bare model ID available to your Gemini account. The example uses these values through the current `api-key` and `model` inputs.
 
+Gemini is the default in the examples, but the action also supports the providers below. To use a different provider, explicitly replace **all three** provider settings in the audit step (in either the basic or copy-ready guarded workflow). Create only the corresponding secret and model variable; the names below are suggested repository settings, not action defaults.
+
+| `api-provider` | `api-key` repository secret | `model` repository variable |
+| --- | --- | --- |
+| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` |
+| `openai` | `OPENAI_API_KEY` | `OPENAI_MODEL` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
+| `groq` | `GROQ_API_KEY` | `GROQ_MODEL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` |
+
+For example, replace the Gemini provider settings in the audit step's existing `with:` block with:
+
+```yaml
+api-provider: openai
+api-key: ${{ secrets.OPENAI_API_KEY }}
+model: ${{ vars.OPENAI_MODEL }}
+```
+
+Keep the existing scope filters, limits, workflow conditions and immutable action pin unchanged. Use a model ID available to your chosen account; model availability, billing and provider data handling are not verified by the action. Do not reuse a Gemini key for a different provider or pass a provider key to the scope-preview job. The deprecated `gemini-api-key` is only a Gemini fallback. Preview requires no provider configuration.
+
 The action sends eligible changed source files to the configured external AI provider. Only enable it for repositories where that disclosure is authorized, and review the provider's data handling policies before sending confidential code.
 
 ### 2. Configure Workflow
@@ -233,7 +254,7 @@ For human review, open the **Verify audit coverage** job summary after a success
 
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
-Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and a synthetic provider response. They verify accepted and rejected scope previews and confirmed audit coverage without real credentials, source disclosure or paid API calls. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
+Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and synthetic provider responses. They verify accepted and rejected scope previews, provider-specific routing, authentication and request/response shapes for all six supported providers, and confirmed audit coverage without real credentials, source disclosure or paid API calls. They do not establish live provider availability or model compatibility. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
 
 ---
 

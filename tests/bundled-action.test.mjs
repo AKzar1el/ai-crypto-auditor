@@ -105,32 +105,44 @@ for (const accepted of [true, false]) {
   });
 }
 
-test('bundled action publishes a confirmed audit and writes runner coverage and summary', () => {
-  const result = invokeBundle({
-    'INPUT_API-PROVIDER': 'openai',
-    'INPUT_API-KEY': 'synthetic-provider-key',
-    'INPUT_MAX-TOTAL-SOURCE-BYTES': '100',
+const providerEndpoints = {
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/models/synthetic-model:generateContent',
+  anthropic: 'https://api.anthropic.com/v1/messages',
+  openai: 'https://api.openai.com/v1/chat/completions',
+  deepseek: 'https://api.deepseek.com/v1/chat/completions',
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+};
+
+for (const [provider, endpoint] of Object.entries(providerEndpoints)) {
+  test(`bundled ${provider} audit publishes a confirmed report and writes runner coverage and summary`, () => {
+    const result = invokeBundle({
+      'INPUT_API-PROVIDER': provider,
+      'INPUT_API-KEY': 'synthetic-provider-key',
+      'INPUT_MODEL': 'synthetic-model',
+      'INPUT_MAX-TOTAL-SOURCE-BYTES': '100',
+    });
+    assert.equal(result.status, 0, result.stdout);
+    assert.deepEqual(result.calls, [
+      ...listing,
+      'GET ' + api + '/contents/contracts%2FVault.sol',
+      'GET ' + api + '/pulls/42',
+      'POST ' + endpoint,
+      'GET ' + api + '/pulls/42',
+      'POST ' + api + '/issues/42/comments',
+      'GET ' + api + '/pulls/42',
+    ]);
+    assert.deepEqual(result.outputs, { 'audit-coverage': {
+      ...counts, reportedFiles: 1, failedFiles: 0, reportCommentIds: [123],
+      byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
+      failedByStage: { preProvider: 0, provider: 0, publication: 0 },
+      providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },
+    } });
+    assert.match(result.summary, /https:\/\/github\.example\.invalid\/example\/audit\/pull\/42#issuecomment-123/);
+    assert.match(result.summary, /\| \.sol \| 1 \| 1 \| 0 \|/);
+    assert.doesNotMatch(result.summary, /Vault\.sol|Synthetic audit finding|synthetic-provider-key/);
   });
-  assert.equal(result.status, 0, result.stdout);
-  assert.deepEqual(result.calls, [
-    ...listing,
-    'GET ' + api + '/contents/contracts%2FVault.sol',
-    'GET ' + api + '/pulls/42',
-    'POST https://api.openai.com/v1/chat/completions',
-    'GET ' + api + '/pulls/42',
-    'POST ' + api + '/issues/42/comments',
-    'GET ' + api + '/pulls/42',
-  ]);
-  assert.deepEqual(result.outputs, { 'audit-coverage': {
-    ...counts, reportedFiles: 1, failedFiles: 0, reportCommentIds: [123],
-    byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1, failedFiles: 0 } },
-    failedByStage: { preProvider: 0, provider: 0, publication: 0 },
-    providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },
-  } });
-  assert.match(result.summary, /https:\/\/github\.example\.invalid\/example\/audit\/pull\/42#issuecomment-123/);
-  assert.match(result.summary, /\| \.sol \| 1 \| 1 \| 0 \|/);
-  assert.doesNotMatch(result.summary, /Vault\.sol|Synthetic audit finding|synthetic-provider-key/);
-});
+}
 
 test('bundle-generated preview and audit outputs satisfy the copy-ready coverage gate', () => {
   const limits = { 'INPUT_MAX-TOTAL-SOURCE-BYTES': '100' };
