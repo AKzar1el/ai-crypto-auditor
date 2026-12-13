@@ -80,6 +80,7 @@ jobs:
     permissions: {}
     outputs:
       review_index: ${{ steps.verify.outputs.review-index }}
+      coverage_evidence: ${{ steps.verify.outputs.coverage-evidence }}
     steps:
       - name: Verify scope and audit outputs
         id: verify
@@ -210,6 +211,41 @@ jobs:
             && skipKeys.every(key => isCount(value.skippedByReason[key]))
             && skipKeys.reduce((total, key) => total + value.skippedByReason[key], 0) === value.skippedFiles;
 
+          const publishEvidence = (plan, coverage, ids) => {
+            // Project only verified, bounded fields; never forward raw provider or action output.
+            const usage = coverage?.providerUsage;
+            const evidence = {
+              schemaVersion: 1,
+              outcome: coverage ? 'reports_confirmed' : 'no_eligible_files',
+              headSha: plan.headSha,
+              baseSha: plan.baseSha,
+              changedFiles: plan.changedFiles,
+              eligibleFiles: plan.eligibleFiles,
+              skippedFiles: plan.skippedFiles,
+              reportedFiles: ids.length,
+              skippedByReason: Object.fromEntries(skipKeys.map(key => [key, plan.skippedByReason[key]])),
+              byExtension: Object.fromEntries(Object.entries(plan.byExtension).map(([extension, counts]) => [extension, {
+                eligibleFiles: counts.eligibleFiles, reportedFiles: counts.eligibleFiles,
+              }])),
+              limits: { maxAuditFiles: expectedMaxFiles, maxSourceBytes: expectedMaxSourceBytes,
+                maxTotalSourceBytes: expectedBudget, requireEligibleFiles: expectedRequireEligible },
+              providerUsage: usage ? { requestsAttempted: usage.requestsAttempted,
+                sourceBytesAttempted: usage.sourceBytesAttempted, sourceByteLimit: usage.sourceByteLimit,
+                remainingSourceBytes: usage.remainingSourceBytes } : null,
+              reportCommentIds: ids,
+            };
+            const lines = ['coverage-evidence=' + JSON.stringify(evidence)];
+            if (coverage) {
+              const reviewIndex = { headSha: plan.headSha, baseSha: plan.baseSha, reportCommentIds: ids };
+              lines.push('review-index=' + JSON.stringify(reviewIndex));
+            }
+            try {
+              require('node:fs').appendFileSync(env.GITHUB_OUTPUT, lines.join('\n') + '\n', 'utf8');
+            } catch {
+              fail('Unable to publish verified coverage evidence.');
+            }
+          };
+
           if (env.SCOPE_RESULT !== 'success') {
             fail('Scope preview did not succeed.', 'Open the scope job and inspect its revision, path filters and configured limits before retrying an authorized audit.');
           }
@@ -241,6 +277,7 @@ jobs:
             if (plan.requireEligibleFiles || env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
               fail('Unexpected audit outcome for a zero-eligible scope.');
             }
+            publishEvidence(plan, null, []);
             console.log('No eligible files; no audit performed. This is not a security pass.');
             writeReviewSummary(plan.headSha, plan.baseSha, []);
           } else {
@@ -269,12 +306,7 @@ jobs:
                 || new Set(ids).size !== ids.length) {
               fail('Confirmed report comment IDs were missing, invalid, duplicated or incomplete.');
             }
-            const reviewIndex = { headSha: coverage.headSha, baseSha: coverage.baseSha, reportCommentIds: ids };
-            try {
-              require('node:fs').appendFileSync(env.GITHUB_OUTPUT, 'review-index=' + JSON.stringify(reviewIndex) + '\n', 'utf8');
-            } catch {
-              fail('Unable to publish verified review index.');
-            }
+            publishEvidence(plan, coverage, ids);
             writeReviewSummary(coverage.headSha, coverage.baseSha, ids);
             console.log('All eligible files received confirmed reports; provider usage evidence is consistent. This is not a security pass; review the findings.');
           }
