@@ -94,8 +94,22 @@ jobs:
         run: |
           node <<'AUDIT_COVERAGE_JS'
           const env = process.env;
-          const fail = message => {
+          const fail = (message, nextStep = 'Open the coverage gate step logs and compare the scope and audit evidence with the configured policy. Do not weaken the gate to pass an incomplete audit.') => {
             console.error('Audit coverage gate failed: ' + message);
+            // Only gate-owned messages reach the summary, never raw action outputs or provider content.
+            if (env.GITHUB_STEP_SUMMARY) {
+              const lines = [
+                '## Audit coverage not verified',
+                '',
+                message,
+                '',
+                '**Next step:** ' + nextStep,
+                '',
+                'The coverage check failed; no verified review index was issued. This is not a security pass. Some reports may already have been published.',
+              ];
+              try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
+              catch { console.warn('Unable to write the coverage failure summary; the coverage check still fails.'); }
+            }
             process.exit(1);
           };
           const parse = (value, label) => {
@@ -196,7 +210,9 @@ jobs:
             && skipKeys.every(key => isCount(value.skippedByReason[key]))
             && skipKeys.reduce((total, key) => total + value.skippedByReason[key], 0) === value.skippedFiles;
 
-          if (env.SCOPE_RESULT !== 'success') fail('Scope preview did not succeed.');
+          if (env.SCOPE_RESULT !== 'success') {
+            fail('Scope preview did not succeed.', 'Open the scope job and inspect its revision, path filters and configured limits before retrying an authorized audit.');
+          }
           if (!/^[0-9a-f]{40}$/.test(env.EXPECTED_HEAD) || !/^[0-9a-f]{40}$/.test(env.EXPECTED_BASE)) {
             fail('Invalid pull request revision metadata.');
           }
@@ -229,7 +245,7 @@ jobs:
             writeReviewSummary(plan.headSha, plan.baseSha, []);
           } else {
             if (env.AUDIT_RESULT !== 'success') {
-              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.');
+              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.', 'Open the audit job to diagnose failures or cancellation. If it was intentionally skipped, use a separately authorized trusted audit workflow; do not expose credentials to untrusted PRs.');
             }
             const coverage = parse(env.AUDIT_COVERAGE, 'audit coverage');
             if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])

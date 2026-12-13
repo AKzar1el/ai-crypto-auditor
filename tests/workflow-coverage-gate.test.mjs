@@ -150,7 +150,9 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   const duplicate = runGate({ AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify({ ...mixedCoverage, reportCommentIds: [123, 456, 123] }) });
   assert.equal(duplicate.status, 1, duplicate.output);
   assert.equal(duplicate.reviewIndex, '');
-  assert.equal(duplicate.summary, '');
+  assert.match(duplicate.summary, /Audit coverage not verified/);
+  assert.match(duplicate.summary, /Confirmed report comment IDs were missing, invalid, duplicated or incomplete/);
+  assert.doesNotMatch(duplicate.summary, /Verified audit review handoff|#issuecomment-/);
 });
 
 test('review handoff uses the configured HTTPS enterprise origin', () => {
@@ -298,6 +300,38 @@ for (const [name, overrides] of rejected) {
     assert.equal(result.status, 1, result.output);
     assert.match(result.output, /Audit coverage gate failed:/);
     assert.equal(result.reviewIndex, '');
-    assert.equal(result.summary, '');
+    assert.match(result.summary, /Audit coverage not verified/);
+    const reason = result.output.match(/Audit coverage gate failed: ([^\r\n]+)/)[1];
+    assert.ok(result.summary.includes(reason));
+    assert.match(result.summary, /Next step:/);
+    assert.match(result.summary, /not a security pass/i);
+    assert.doesNotMatch(result.summary, /Verified audit review handoff|#issuecomment-/);
   });
 }
+
+test('failure summary guides the reviewer to the relevant job without exposing raw inputs', () => {
+  const marker = 'PRIVATE_TEST_MARKER';
+  const scope = runGate({ SCOPE_RESULT: 'failure', AUDIT_PLAN: marker });
+  assert.equal(scope.status, 1, scope.output);
+  assert.match(scope.summary, /Open the scope job/);
+  const audit = runGate({ AUDIT_RESULT: 'failure', AUDIT_COVERAGE: marker });
+  assert.equal(audit.status, 1, audit.output);
+  assert.match(audit.summary, /Open the audit job/);
+  const malformed = runGate({ AUDIT_COVERAGE: marker });
+  assert.equal(malformed.status, 1, malformed.output);
+  for (const result of [scope, audit, malformed]) {
+    assert.equal(result.reviewIndex, '');
+    assert.doesNotMatch(result.summary + result.output, /PRIVATE_TEST_MARKER/);
+  }
+});
+
+test('unavailable failure summary never changes rejection or publishes a review index', () => {
+  for (const summaryFile of ['', '.']) {
+    const result = runGate({ GITHUB_STEP_SUMMARY: summaryFile, AUDIT_RESULT: 'failure' });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /Audit coverage gate failed:/);
+    assert.equal(result.reviewIndex, '');
+    assert.equal(result.summary, '');
+    if (summaryFile) assert.match(result.output, /Unable to write the coverage failure summary/);
+  }
+});
