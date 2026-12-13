@@ -122,6 +122,7 @@ test('coverage gate accepts confirmed reports for every eligible file', () => {
   assert.ok(result.summary.includes('[Report 1](https://github.com/example/contracts/pull/42#issuecomment-123)'));
   assert.deepEqual(result.evidence, {
     schemaVersion: 1, outcome: 'reports_confirmed', headSha, baseSha,
+    pullRequestUrl: 'https://github.com/example/contracts/pull/42',
     changedFiles: 4, eligibleFiles: 1, skippedFiles: 3, reportedFiles: 1,
     skippedByReason: counts.skippedByReason,
     byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
@@ -139,6 +140,7 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   assert.equal(result.reviewIndex, '');
   assert.deepEqual(result.evidence, {
     schemaVersion: 1, outcome: 'no_eligible_files', headSha, baseSha,
+    pullRequestUrl: 'https://github.com/example/contracts/pull/42',
     changedFiles: 4, eligibleFiles: 0, skippedFiles: 4, reportedFiles: 0,
     skippedByReason: emptyPlan.skippedByReason, byExtension: {},
     limits: { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false },
@@ -179,6 +181,7 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
 test('review handoff uses the configured HTTPS enterprise origin', () => {
   const result = runGate({ GITHUB_SERVER_URL: 'https://git.example.test:8443' });
   assert.equal(result.status, 0, result.output);
+  assert.equal(result.evidence.pullRequestUrl, 'https://git.example.test:8443/example/contracts/pull/42');
   assert.ok(result.summary.includes('https://git.example.test:8443/example/contracts/pull/42#issuecomment-123'));
 });
 
@@ -191,8 +194,22 @@ test('unsafe link context omits navigation without invalidating the verified ind
     const result = runGate(overrides);
     assert.equal(result.status, 0, result.output);
     assert.match(result.reviewIndex, /reportCommentIds/);
+    assert.equal(result.evidence.pullRequestUrl, null);
+    assert.doesNotMatch(result.rawOutputs, /evil\.example|injected/);
     assert.match(result.summary, /Review links unavailable/);
     assert.doesNotMatch(result.summary, /#issuecomment-|evil\.example|injected/);
+  }
+});
+
+test('missing PR context preserves coverage but never fabricates an audit record identity', () => {
+  for (const overrides of [
+    { GITHUB_SERVER_URL: '' },
+    { GITHUB_REPOSITORY: '' },
+    { EXPECTED_PR_NUMBER: '' },
+  ]) {
+    const result = runGate(overrides);
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.evidence.pullRequestUrl, null);
   }
 });
 
@@ -260,12 +277,13 @@ test('coverage gate accepts matching unlimited file limits and required eligibil
 test('coverage evidence projects only validated aggregate fields, not unknown action data', () => {
   const marker = 'PRIVATE_TEST_MARKER';
   const result = runGate({
-    AUDIT_PLAN: JSON.stringify({ ...plan, source: marker, skippedByReason: { ...counts.skippedByReason, private: marker }, byExtension: { '.sol': { eligibleFiles: 1, filename: marker } } }),
-    AUDIT_COVERAGE: JSON.stringify({ ...coverage, body: marker, providerUsage: { ...coverage.providerUsage, private: marker } }),
+    AUDIT_PLAN: JSON.stringify({ ...plan, source: marker, pullRequestUrl: marker, skippedByReason: { ...counts.skippedByReason, private: marker }, byExtension: { '.sol': { eligibleFiles: 1, filename: marker } } }),
+    AUDIT_COVERAGE: JSON.stringify({ ...coverage, body: marker, pullRequestUrl: marker, providerUsage: { ...coverage.providerUsage, private: marker } }),
   });
   assert.equal(result.status, 0, result.output);
   assert.ok(result.evidence);
   assert.doesNotMatch(result.rawOutputs, /PRIVATE_TEST_MARKER/);
+  assert.equal(result.evidence.pullRequestUrl, 'https://github.com/example/contracts/pull/42');
   assert.deepEqual(result.evidence.skippedByReason, counts.skippedByReason);
   assert.deepEqual(result.evidence.providerUsage, coverage.providerUsage);
 });
