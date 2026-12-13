@@ -185,6 +185,8 @@ For production workflows, replace `@main` with a reviewed full commit SHA to pin
 
 ### Preview your audit scope without an LLM key
 
+To start with a complete provider-free workflow, copy [`examples/crypto-audit-preview-only.yml`](examples/crypto-audit-preview-only.yml) to `.github/workflows/crypto-audit.yml`. Set its shared path filters and limits to your intended audit policy, then open or update a pull request and inspect the scope job summary. It uses the same immutable action pin and scope settings as the three-job example below, with only read permissions and no provider secret, checkout, full-source retrieval or report publication. A successful preview verifies the changed-file scope, not the actual audit coverage or source-byte sizes. A rejected or missing plan fails the preview job. When ready to authorize external source disclosure, replace this workflow with the full example and carry over your reviewed policy values; do not enable both copies unnecessarily. Do not select the preview-only job as a required *audit coverage* check.
+
 Before enabling an audit, run this step on a pull request with `contents: read` and `pull-requests: read` permissions. No provider credentials or write permissions are needed:
 
 ```yaml
