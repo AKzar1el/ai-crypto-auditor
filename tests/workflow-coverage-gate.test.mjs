@@ -276,6 +276,44 @@ test('offline record verifier independently checks trusted numeric limits and el
   assert.equal(verifyRecord(raw, record.pullRequestUrl, headSha, baseSha, ['--other', '{}']).status, 1);
 });
 
+test('offline review queue JSON projects only validated report links and requires trusted policy', () => {
+  const confirmed = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid' });
+  assert.equal(confirmed.status, 0, confirmed.output);
+  const record = confirmed.evidence;
+  const policy = JSON.stringify({ maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false });
+  const args = ['--expected-limits', policy, '--review-queue-json'];
+  const check = (input, flags = args) => verifyRecord(JSON.stringify(input), record.pullRequestUrl, headSha, baseSha, flags);
+  const accepted = check({ ...record, private: 'PRIVATE_QUEUE_MARKER' });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.deepEqual(JSON.parse(accepted.stdout), {
+    schemaVersion: 1, outcome: 'reports_confirmed', pullRequestUrl: record.pullRequestUrl,
+    headSha, baseSha, reportedFiles: 1, trustedLimitsMatched: true,
+    authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
+    reports: [{ commentId: 123, url: record.pullRequestUrl + '#issuecomment-123' }],
+  });
+  assert.doesNotMatch(accepted.stdout + accepted.stderr, /PRIVATE_QUEUE_MARKER/);
+  const empty = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid',
+    AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(empty.status, 0, empty.output);
+  const skipped = check(empty.evidence);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.deepEqual(JSON.parse(skipped.stdout), {
+    schemaVersion: 1, outcome: 'no_eligible_files', pullRequestUrl: record.pullRequestUrl,
+    headSha, baseSha, reportedFiles: 0, trustedLimitsMatched: true,
+    authenticityVerified: false, vulnerabilityStatus: 'not_assessed', reports: [],
+  });
+  for (const rejected of [
+    check(record, ['--review-queue-json']),
+    check(record, ['--expected-limits', policy, '--unknown']),
+    check({ ...record, reportCommentIds: [0] }),
+    check({ ...record, limits: { ...record.limits, maxAuditFiles: null } }),
+  ]) {
+    assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /Coverage record rejected/);
+  }
+});
+
 test('review handoff uses the configured HTTPS enterprise origin', () => {
   const result = runGate({ GITHUB_SERVER_URL: 'https://git.example.test:8443' });
   assert.equal(result.status, 0, result.output);

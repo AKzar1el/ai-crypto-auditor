@@ -81,9 +81,10 @@ function verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits)
 }
 
 try {
-  const [expectedUrl, expectedHead, expectedBase, flag, rawLimits] = process.argv.slice(2);
-  if (process.argv.length !== 5 && (process.argv.length !== 7 || flag !== '--expected-limits')) {
-    fail('Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--expected-limits JSON] < evidence.json');
+  const [expectedUrl, expectedHead, expectedBase, flag, rawLimits, outputFlag] = process.argv.slice(2);
+  const queueJson = process.argv.length === 8 && outputFlag === '--review-queue-json';
+  if (process.argv.length !== 5 && (flag !== '--expected-limits' || (process.argv.length !== 7 && !queueJson))) {
+    fail('Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--expected-limits JSON [--review-queue-json]] < evidence.json');
   }
   const expectedLimits = flag ? parseExpectedLimits(rawLimits) : undefined;
   // The supported 3,000-report record fits comfortably within this input bound.
@@ -99,7 +100,17 @@ try {
   catch { fail('Malformed evidence JSON.'); }
   const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
   const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
-  console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
+  if (queueJson) {
+    // Project only verified identifiers, not arbitrary fields from the record.
+    console.log(JSON.stringify({
+      schemaVersion: 1, outcome: record.outcome, pullRequestUrl: expectedUrl,
+      headSha: expectedHead, baseSha: expectedBase, reportedFiles: record.reportedFiles,
+      trustedLimitsMatched: true, authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
+      reports: record.reportCommentIds.map(commentId => ({ commentId, url: expectedUrl + '#issuecomment-' + commentId })),
+    }));
+  } else {
+    console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
+  }
 } catch (error) {
   // Never emit raw record content, parse errors, credentials or provider text.
   console.error('Coverage record rejected: ' + (error instanceof RejectedRecord ? error.message : 'Unable to verify record.'));
