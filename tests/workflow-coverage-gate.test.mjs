@@ -133,6 +133,18 @@ test('coverage gate accepts confirmed reports for every eligible file', () => {
   assert.ok(result.summary.includes(headSha));
   assert.ok(result.summary.includes(baseSha));
   assert.ok(result.summary.includes('[Report 1](https://github.com/example/contracts/pull/42#issuecomment-123)'));
+  assert.match(result.summary, /\| Changed files \| 4 \|/);
+  assert.match(result.summary, /\| Eligible files \| 1 \|/);
+  assert.match(result.summary, /\| Confirmed reports \| 1 \|/);
+  assert.match(result.summary, /\| Skipped files \| 3 \|/);
+  assert.match(result.summary, /\| Removed \| 1 \|/);
+  assert.match(result.summary, /\| Unsupported \| 1 \|/);
+  assert.match(result.summary, /\| Excluded \| 1 \|/);
+  assert.match(result.summary, /\| \.sol \| 1 \| 1 \|/);
+  assert.match(result.summary, /\| Provider requests attempted \| 1 \|/);
+  assert.match(result.summary, /\| Source bytes attempted \| 100 \|/);
+  assert.match(result.summary, /\| Remaining source-byte budget \| 262044 \|/);
+  assert.match(result.summary, /not.*tokens.*cost/i);
   assert.deepEqual(result.evidence, {
     schemaVersion: 1, outcome: 'reports_confirmed', headSha, baseSha,
     pullRequestUrl: 'https://github.com/example/contracts/pull/42',
@@ -161,6 +173,11 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   });
   assert.match(result.summary, /No eligible files; no audit performed/);
   assert.doesNotMatch(result.summary, /#issuecomment-/);
+  assert.match(result.summary, /\| Eligible files \| 0 \|/);
+  assert.match(result.summary, /\| Skipped files \| 4 \|/);
+  assert.match(result.summary, /\| Unsupported \| 2 \|/);
+  assert.match(result.summary, /No provider usage recorded/);
+  assert.doesNotMatch(result.summary, /Source bytes attempted|Remaining source-byte budget/);
 });
 
 test('coverage gate accepts a mixed-language scope regardless of extension order', () => {
@@ -182,6 +199,8 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   assert.equal(result.status, 0, result.output);
   assert.equal(result.reviewIndex, 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123, 456, 789] }) + '\n');
   assert.ok(result.summary.includes('[Report 3](https://github.com/example/contracts/pull/42#issuecomment-789)'));
+  assert.match(result.summary, /\| \.py \| 1 \| 1 \|/);
+  assert.match(result.summary, /\| \.sol \| 2 \| 2 \|/);
   const duplicate = runGate({ AUDIT_PLAN: JSON.stringify(mixedPlan), AUDIT_COVERAGE: JSON.stringify({ ...mixedCoverage, reportCommentIds: [123, 456, 123] }) });
   assert.equal(duplicate.status, 1, duplicate.output);
   assert.equal(duplicate.reviewIndex, '');
@@ -394,6 +413,8 @@ test('coverage gate accepts an explicitly unlimited cumulative budget', () => {
     AUDIT_COVERAGE: JSON.stringify({ ...coverage, providerUsage: usage }),
   });
   assert.equal(result.status, 0, result.output);
+  assert.match(result.summary, /\| Cumulative source-byte limit \| Not configured \|/);
+  assert.match(result.summary, /\| Remaining source-byte budget \| Not configured \|/);
 });
 
 test('coverage gate accepts a provider attempt for a verified zero-byte source', () => {
@@ -418,7 +439,7 @@ test('coverage evidence projects only validated aggregate fields, not unknown ac
   });
   assert.equal(result.status, 0, result.output);
   assert.ok(result.evidence);
-  assert.doesNotMatch(result.rawOutputs, /PRIVATE_TEST_MARKER/);
+  assert.doesNotMatch(result.rawOutputs + result.summary, /PRIVATE_TEST_MARKER/);
   assert.equal(result.evidence.pullRequestUrl, 'https://github.com/example/contracts/pull/42');
   assert.deepEqual(result.evidence.skippedByReason, counts.skippedByReason);
   assert.deepEqual(result.evidence.providerUsage, coverage.providerUsage);

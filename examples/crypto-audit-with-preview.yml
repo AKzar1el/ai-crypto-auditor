@@ -232,14 +232,40 @@ jobs:
                 || !/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(Number(number))) return null;
             return `${server.origin}/${parts.join('/')}/pull/${number}`;
           };
-          const writeReviewSummary = (head, base, ids) => {
+          const writeReviewSummary = evidence => {
             if (!env.GITHUB_STEP_SUMMARY) return;
+            const { headSha: head, baseSha: base, reportCommentIds: ids, skippedByReason: skipped, limits, providerUsage: usage } = evidence;
             const lines = ['## Verified audit review handoff', '', `Head: \`${head}\``, `Base: \`${base}\``, ''];
+            lines.push('### Reconciled coverage', '', '| Measure | Count |', '| --- | ---: |',
+              `| Changed files | ${evidence.changedFiles} |`,
+              `| Eligible files | ${evidence.eligibleFiles} |`,
+              `| Confirmed reports | ${evidence.reportedFiles} |`,
+              `| Skipped files | ${evidence.skippedFiles} |`,
+              `| Removed | ${skipped.removed} |`, `| Unsupported | ${skipped.unsupported} |`,
+              `| Excluded | ${skipped.excluded} |`, '');
+            if (evidence.eligibleFiles > 0) {
+              lines.push('| Extension | Eligible | Reported |', '| --- | ---: | ---: |',
+                ...Object.entries(evidence.byExtension).map(([extension, counts]) =>
+                  `| ${extension} | ${counts.eligibleFiles} | ${counts.reportedFiles} |`), '');
+            }
+            lines.push('### Configured limits and recorded usage', '', '| Measure | Value |', '| --- | --- |',
+              `| Eligible-file limit | ${limits.maxAuditFiles ?? 'Not configured'} |`,
+              `| Per-file source-byte limit | ${limits.maxSourceBytes ?? 'Not configured'} |`,
+              `| Cumulative source-byte limit | ${limits.maxTotalSourceBytes ?? 'Not configured'} |`,
+              `| Require eligible files | ${limits.requireEligibleFiles ? 'Yes' : 'No'} |`);
+            if (usage) {
+              lines.push(`| Provider requests attempted | ${usage.requestsAttempted} |`,
+                `| Source bytes attempted | ${usage.sourceBytesAttempted} |`,
+                `| Remaining source-byte budget | ${usage.remainingSourceBytes ?? 'Not configured'} |`, '',
+                'Recorded usage does not measure provider receipt, tokens or monetary cost, and aggregate counts do not prove every individual source size.', '');
+            } else {
+              lines.push('', 'No provider usage recorded; no audit performed.', '');
+            }
             if (ids.length === 0) {
               lines.push('No eligible files; no audit performed. This is not a security pass.');
             } else {
               lines.push(`${ids.length} confirmed report(s). Review the findings and validate recommended fixes before approving the PR. This is not a security pass.`, '');
-              const url = prWebUrl();
+              const url = evidence.pullRequestUrl;
               if (!url) {
                 lines.push('Review links unavailable; use the verified review index and trusted pull request context.');
               } else {
@@ -346,6 +372,7 @@ jobs:
             } catch {
               fail('Unable to publish verified coverage evidence.');
             }
+            return evidence;
           };
 
           if (env.SCOPE_RESULT !== 'success') {
@@ -379,9 +406,9 @@ jobs:
             if (plan.requireEligibleFiles || env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
               fail('Unexpected audit outcome for a zero-eligible scope.');
             }
-            publishEvidence(plan, null, []);
+            const evidence = publishEvidence(plan, null, []);
             console.log('No eligible files; no audit performed. This is not a security pass.');
-            writeReviewSummary(plan.headSha, plan.baseSha, []);
+            writeReviewSummary(evidence);
           } else {
             if (env.AUDIT_RESULT !== 'success') {
               fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.', 'Open the audit job to diagnose failures or cancellation. If it was intentionally skipped, use a separately authorized trusted audit workflow; do not expose credentials to untrusted PRs.');
@@ -408,8 +435,8 @@ jobs:
                 || new Set(ids).size !== ids.length) {
               fail('Confirmed report comment IDs were missing, invalid, duplicated or incomplete.');
             }
-            publishEvidence(plan, coverage, ids);
-            writeReviewSummary(coverage.headSha, coverage.baseSha, ids);
+            const evidence = publishEvidence(plan, coverage, ids);
+            writeReviewSummary(evidence);
             console.log('All eligible files received confirmed reports; provider usage evidence is consistent. This is not a security pass; review the findings.');
           }
           AUDIT_COVERAGE_JS
