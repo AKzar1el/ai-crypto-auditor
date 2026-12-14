@@ -259,6 +259,23 @@ test('offline record verifier consumes actual gate records for reports and empty
   assert.equal(verifyRecord(JSON.stringify(enterprise.evidence), 'https://github.example.invalid/example/contracts/pull/42').status, 0);
 });
 
+test('review summary supplies the exact verified JSON for offline review without another job', () => {
+  const policy = JSON.stringify({ maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false });
+  for (const result of [runGate(), runGate({ AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }),
+    runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid' })]) {
+    assert.equal(result.status, 0, result.output);
+    const raw = result.summary.match(/```json\n([\s\S]*?)\n```/)?.[1];
+    assert.ok(raw, 'Copyable JSON missing');
+    assert.deepEqual(JSON.parse(raw), result.evidence);
+    const verified = verifyRecord(raw, result.evidence.pullRequestUrl, headSha, baseSha, ['--expected-limits', policy, '--review-queue-json']);
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(JSON.parse(verified.stdout).reportedFiles, result.evidence.reportedFiles);
+  }
+  const rejected = runGate({ AUDIT_ACCESS_ALLOWED: 'false' });
+  assert.notEqual(rejected.status, 0);
+  assert.doesNotMatch(rejected.summary, /```json/);
+});
+
 test('offline record verifier rejects malformed, mismatched and inconsistent evidence without echoing private data', () => {
   const result = runGate();
   assert.equal(result.status, 0, result.output);
@@ -436,6 +453,7 @@ test('unsafe link context omits navigation without invalidating the verified ind
     assert.equal(result.status, 0, result.output);
     assert.match(result.reviewIndex, /reportCommentIds/);
     assert.equal(result.evidence.pullRequestUrl, null);
+    assert.doesNotMatch(result.summary, /```json/);
     assert.doesNotMatch(result.rawOutputs, /evil\.example|injected/);
     assert.match(result.summary, /Review links unavailable/);
     assert.doesNotMatch(result.summary, /#issuecomment-|evil\.example|injected/);
@@ -479,6 +497,7 @@ test('review handoff bounds navigation while preserving the complete verified in
   assert.equal((result.summary.match(/#issuecomment-/g) || []).length, 200);
   assert.match(result.summary, /Showing the first 200 of 201 reports/);
   assert.doesNotMatch(result.summary, /#issuecomment-201\)/);
+  assert.doesNotMatch(result.summary, /```json/);
 });
 
 test('coverage gate accepts an exactly exhausted cumulative budget', () => {
