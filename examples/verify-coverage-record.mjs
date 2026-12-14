@@ -8,6 +8,19 @@ const count = value => integer(value) && value <= 3000;
 const limit = value => value === null || (integer(value) && value > 0);
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const extensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py']);
+const numericLimits = ['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'];
+const policyFields = [...numericLimits, 'requireEligibleFiles'];
+
+function parseExpectedLimits(raw) {
+  if (typeof raw !== 'string' || raw.length > 4096) fail('Invalid trusted limits.');
+  let policy;
+  try { policy = JSON.parse(raw); } catch { fail('Invalid trusted limits.'); }
+  if (!object(policy) || Object.keys(policy).length !== policyFields.length
+      || !policyFields.every(key => Object.hasOwn(policy, key))
+      || !numericLimits.every(key => limit(policy[key]))
+      || typeof policy.requireEligibleFiles !== 'boolean') fail('Invalid trusted limits.');
+  return policy;
+}
 
 function validPrUrl(value) {
   try {
@@ -19,7 +32,7 @@ function validPrUrl(value) {
   } catch { return false; }
 }
 
-function verify(record, expectedUrl, expectedHead, expectedBase) {
+function verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits) {
   if (!validPrUrl(expectedUrl) || !sha(expectedHead) || !sha(expectedBase)) fail('Invalid trusted PR context.');
   if (!object(record) || record.schemaVersion !== 1) fail('Unsupported or missing evidence schema.');
   if (record.pullRequestUrl !== expectedUrl || record.headSha !== expectedHead || record.baseSha !== expectedBase) {
@@ -40,9 +53,12 @@ function verify(record, expectedUrl, expectedHead, expectedBase) {
     fail('Inconsistent extension coverage.');
   }
   const limits = record.limits;
-  if (!object(limits) || !['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'].every(key => limit(limits[key]))
+  if (!object(limits) || !numericLimits.every(key => limit(limits[key]))
       || typeof limits.requireEligibleFiles !== 'boolean'
       || (limits.maxAuditFiles !== null && record.eligibleFiles > limits.maxAuditFiles)) fail('Invalid recorded limits.');
+  if (expectedLimits && !policyFields.every(key => limits[key] === expectedLimits[key])) {
+    fail('Recorded limits do not match the trusted limits.');
+  }
   const ids = record.reportCommentIds;
   if (!Array.isArray(ids) || ids.length !== record.reportedFiles || !ids.every(id => integer(id) && id > 0)
       || new Set(ids).size !== ids.length) fail('Invalid confirmed report IDs.');
@@ -65,8 +81,11 @@ function verify(record, expectedUrl, expectedHead, expectedBase) {
 }
 
 try {
-  const [expectedUrl, expectedHead, expectedBase] = process.argv.slice(2);
-  if (process.argv.length !== 5) fail('Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA < evidence.json');
+  const [expectedUrl, expectedHead, expectedBase, flag, rawLimits] = process.argv.slice(2);
+  if (process.argv.length !== 5 && (process.argv.length !== 7 || flag !== '--expected-limits')) {
+    fail('Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--expected-limits JSON] < evidence.json');
+  }
+  const expectedLimits = flag ? parseExpectedLimits(rawLimits) : undefined;
   // The supported 3,000-report record fits comfortably within this input bound.
   const chunks = [];
   let bytes = 0;
@@ -78,7 +97,9 @@ try {
   let record;
   try { record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
   catch { fail('Malformed evidence JSON.'); }
-  console.log(verify(record, expectedUrl, expectedHead, expectedBase) + ' Record checks are not a security pass or proof of authenticity.');
+  const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
+  const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
+  console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
 } catch (error) {
   // Never emit raw record content, parse errors, credentials or provider text.
   console.error('Coverage record rejected: ' + (error instanceof RejectedRecord ? error.message : 'Unable to verify record.'));
