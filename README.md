@@ -258,6 +258,8 @@ Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
 Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and synthetic provider responses. They verify accepted and rejected scope previews, provider-specific routing, authentication and request/response shapes for all six supported providers, and confirmed audit coverage without real credentials, source disclosure or paid API calls. They do not establish live provider availability or model compatibility. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
 
+The same smoke suite exercises the guarded example's actual scope and coverage verification scripts around the bundled action, using the example's shared scope settings. It checks confirmed report evidence, intentionally skipped empty scopes, rejected required scopes, and incomplete coverage caused by a per-file byte limit. These are local workflow-contract tests with synthetic GitHub and provider fixtures, not a live GitHub Actions run.
+
 ---
 
 *If you find this project helpful, please consider leaving a ⭐ to support open-source Web3 security!*

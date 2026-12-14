@@ -11,11 +11,11 @@ const repoPath = '/api/v3/repos/example/audit';
 const head = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
 const code = 'contract Vault {}';
-const filename = 'contracts/Vault.sol';
+const filename = 'contracts/approved/Vault.sol';
 const sha = createHash('sha1').update('blob ' + Buffer.byteLength(code) + '\0').update(code).digest('hex');
 const files = [
   { filename, status: 'modified', sha },
-  { filename: 'contracts/Generated.sol', status: 'added', sha },
+  { filename: 'contracts/approved/Generated.sol', status: 'added', sha },
   { filename: 'docs/README.md', status: 'modified' },
   { filename: 'contracts/Old.sol', status: 'removed' },
 ];
@@ -46,7 +46,7 @@ const server = createServer(async (req, res) => {
       const comment = JSON.parse(Buffer.concat(chunks).toString('utf8')).body;
       assert.ok(comment.includes(head) && comment.includes(previous) && comment.includes(report));
       assert.match(comment.slice(0, comment.indexOf(report)), /single-file review; cross-file behavior, deployed state and test outcomes are not verified/i);
-      assert.ok(comment.includes('[View audited source at this commit](https://github.example.invalid/example/audit/blob/' + head + '/contracts/Vault.sol)'));
+      assert.ok(comment.includes('[View audited source at this commit](https://github.example.invalid/example/audit/blob/' + head + '/' + filename + ')'));
       body = { id: 123, issue_url: origin + repoPath + '/issues/42', url: origin + repoPath + '/issues/comments/123', body: comment };
       status = 201;
     }

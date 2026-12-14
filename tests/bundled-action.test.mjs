@@ -125,7 +125,7 @@ for (const [provider, endpoint] of Object.entries(providerEndpoints)) {
     assert.equal(result.status, 0, result.stdout);
     assert.deepEqual(result.calls, [
       ...listing,
-      'GET ' + api + '/contents/contracts%2FVault.sol',
+      'GET ' + api + '/contents/contracts%2Fapproved%2FVault.sol',
       'GET ' + api + '/pulls/42',
       'POST ' + endpoint,
       'GET ' + api + '/pulls/42',
@@ -144,19 +144,23 @@ for (const [provider, endpoint] of Object.entries(providerEndpoints)) {
   });
 }
 
-test('bundle-generated preview and audit outputs satisfy the copy-ready coverage gate', () => {
-  const limits = { 'INPUT_MAX-TOTAL-SOURCE-BYTES': '100' };
-  const preview = invokeBundle({ ...limits, 'INPUT_SCOPE-PREVIEW': 'true' });
-  const audit = invokeBundle({
-    ...limits, 'INPUT_API-PROVIDER': 'openai', 'INPUT_API-KEY': 'synthetic-provider-key',
-  });
-  assert.equal(preview.status, 0, preview.stdout);
-  assert.equal(audit.status, 0, audit.stdout);
-  assert.deepEqual(preview.calls, listing);
+const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const examplePolicy = Object.fromEntries([...workflow.matchAll(/^  (AUDIT_[A-Z_]+): '([^']*)'$/gm)].map(([, key, value]) => [key, value]));
+const inputNames = {
+  AUDIT_INCLUDE_PATHS: 'INPUT_INCLUDE-PATHS', AUDIT_EXCLUDE_PATHS: 'INPUT_EXCLUDE-PATHS',
+  AUDIT_MAX_FILES: 'INPUT_MAX-AUDIT-FILES', AUDIT_MAX_SOURCE_BYTES: 'INPUT_MAX-SOURCE-BYTES',
+  AUDIT_MAX_TOTAL_SOURCE_BYTES: 'INPUT_MAX-TOTAL-SOURCE-BYTES',
+  AUDIT_REQUIRE_ELIGIBLE_FILES: 'INPUT_REQUIRE-ELIGIBLE-FILES',
+};
 
-  const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const gate = workflow.match(/^          node <<'AUDIT_COVERAGE_JS'\n([\s\S]*?)^          AUDIT_COVERAGE_JS$/m);
-  assert.ok(gate, 'Missing executable workflow coverage gate');
+function workflowInputs(policy) {
+  assert.deepEqual(Object.keys(policy).sort(), Object.keys(inputNames).sort());
+  return Object.fromEntries(Object.entries(inputNames).map(([name, input]) => [input, policy[name]]));
+}
+
+function runWorkflowGate(marker, policy, evidence) {
+  const gate = workflow.match(new RegExp(`^          node <<'${marker}'\\n([\\s\\S]*?)^          ${marker}$`, 'm'));
+  assert.ok(gate, 'Missing executable workflow gate: ' + marker);
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-gate-smoke-'));
   const output = join(root, 'output');
   writeFileSync(output, '', { flag: 'wx' });
@@ -167,31 +171,115 @@ test('bundle-generated preview and audit outputs satisfy the copy-ready coverage
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha,
         EXPECTED_PR_NUMBER: '42', GITHUB_SERVER_URL: 'https://github.example.invalid', GITHUB_REPOSITORY: 'example/audit',
-        SCOPE_RESULT: 'success', AUDIT_RESULT: 'success',
-        AUDIT_MAX_TOTAL_SOURCE_BYTES: limits['INPUT_MAX-TOTAL-SOURCE-BYTES'],
-        AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
-        AUDIT_COVERAGE: JSON.stringify(audit.outputs['audit-coverage']),
+        ...policy, ...evidence,
         GITHUB_OUTPUT: output,
       },
       encoding: 'utf8', timeout: 5000, windowsHide: true,
     });
     assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /All eligible files received confirmed reports/);
-    const lines = readFileSync(output, 'utf8').trimEnd().split('\n');
-    assert.equal(lines.length, 2);
-    assert.ok(lines[0].startsWith('coverage-evidence='));
-    assert.deepEqual(JSON.parse(lines[0].slice('coverage-evidence='.length)), {
-      schemaVersion: 1, outcome: 'reports_confirmed', ...counts, reportedFiles: 1,
-      pullRequestUrl: 'https://github.example.invalid/example/audit/pull/42',
-      byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
-      limits: { maxAuditFiles: null, maxSourceBytes: null, maxTotalSourceBytes: 100, requireEligibleFiles: false },
-      providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 100, remainingSourceBytes: 83 },
-      reportCommentIds: [123],
-    });
-    assert.equal(lines[1], 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123] }));
+    assert.equal(result.signal, null);
+    return { status: result.status, logs: result.stdout + result.stderr, output: readFileSync(output, 'utf8').trimEnd() };
   } finally {
     unlinkSync(output);
     rmdirSync(root);
   }
+}
+
+function runGuardedWorkflow(overrides = {}) {
+  const policy = { ...examplePolicy, ...overrides };
+  const inputs = workflowInputs(policy);
+  const preview = invokeBundle({ ...inputs, 'INPUT_SCOPE-PREVIEW': 'true' });
+  assert.deepEqual(preview.calls, listing);
+  // GitHub skips the verifier if the action step failed. Never forward a raw plan.
+  const verified = preview.status === 0 ? runWorkflowGate('AUDIT_SCOPE_JS', policy, {
+    AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
+  }) : null;
+  const accepted = verified?.status === 0;
+  if (accepted) assert.ok(verified.output.startsWith('plan='), verified.logs);
+  const plan = accepted ? JSON.parse(verified.output.slice('plan='.length)) : null;
+  const audit = plan?.eligibleFiles > 0 ? invokeBundle({
+    ...inputs, 'INPUT_API-PROVIDER': 'gemini', 'INPUT_API-KEY': 'synthetic-provider-key', 'INPUT_MODEL': 'synthetic-model',
+  }) : null;
+  const gate = runWorkflowGate('AUDIT_COVERAGE_JS', policy, {
+    SCOPE_RESULT: accepted ? 'success' : 'failure',
+    AUDIT_RESULT: audit === null ? 'skipped' : audit.status === 0 ? 'success' : 'failure',
+    AUDIT_PLAN: plan === null ? '' : JSON.stringify(plan),
+    AUDIT_COVERAGE: audit?.outputs['audit-coverage'] ? JSON.stringify(audit.outputs['audit-coverage']) : '',
+  });
+  return { preview, verified, plan, audit, gate };
+}
+
+test('copy-ready workflow wires the verified scope into the guarded provider job', () => {
+  const auditJob = workflow.split('\n  audit:\n')[1].split('\n  coverage:\n')[0];
+  assert.match(auditJob, /needs: scope\n/);
+  assert.match(auditJob, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n\s+github\.actor != 'dependabot\[bot\]' &&\n\s+needs\.scope\.outputs\.plan != '' &&\n\s+fromJSON\(needs\.scope\.outputs\.plan\)\.eligibleFiles > 0/);
+  assert.match(auditJob, /api-provider: gemini\n\s+api-key: \$\{\{ secrets\.GEMINI_API_KEY \}\}\n\s+model: \$\{\{ vars\.GEMINI_MODEL \}\}/);
+  for (const [name, input] of Object.entries(inputNames)) {
+    const binding = input.slice('INPUT_'.length).toLowerCase() + ': ${{ env.' + name + ' }}';
+    assert.ok(auditJob.includes(binding), 'Missing audit binding: ' + binding);
+    assert.ok(workflow.split('\n  audit:\n')[0].includes(binding), 'Missing scope binding: ' + binding);
+  }
+});
+
+test('default copy-ready workflow verifies the bundled preview before auditing and confirms coverage', () => {
+  const { preview, verified, plan, audit, gate } = runGuardedWorkflow();
+  assert.equal(preview.status, 0, preview.stdout);
+  assert.equal(verified.status, 0, verified.logs);
+  assert.deepEqual(plan, preview.outputs['audit-plan']);
+  assert.equal(audit.status, 0, audit.stdout);
+  assert.equal(gate.status, 0, gate.logs);
+  assert.match(gate.logs, /All eligible files received confirmed reports/);
+  const lines = gate.output.split('\n');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].startsWith('coverage-evidence='));
+  assert.deepEqual(JSON.parse(lines[0].slice('coverage-evidence='.length)), {
+    schemaVersion: 1, outcome: 'reports_confirmed', ...counts, reportedFiles: 1,
+    pullRequestUrl: 'https://github.example.invalid/example/audit/pull/42',
+    byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 1 } },
+    limits: { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false },
+    providerUsage: { requestsAttempted: 1, sourceBytesAttempted: 17, sourceByteLimit: 262144, remainingSourceBytes: 262127 },
+    reportCommentIds: [123],
+  });
+  assert.equal(lines[1], 'review-index=' + JSON.stringify({ headSha, baseSha, reportCommentIds: [123] }));
+});
+
+test('copy-ready workflow confirms empty scope without running the bundled audit', () => {
+  const { preview, verified, plan, audit, gate } = runGuardedWorkflow({ AUDIT_INCLUDE_PATHS: 'missing/*' });
+  assert.equal(preview.status, 0, preview.stdout);
+  assert.equal(verified.status, 0, verified.logs);
+  assert.equal(plan.eligibleFiles, 0);
+  assert.equal(audit, null);
+  assert.equal(gate.status, 0, gate.logs);
+  assert.match(gate.logs, /No eligible files; no audit performed/);
+  assert.ok(gate.output.startsWith('coverage-evidence='));
+  const evidence = JSON.parse(gate.output.slice('coverage-evidence='.length));
+  assert.equal(evidence.outcome, 'no_eligible_files');
+  assert.equal(evidence.providerUsage, null);
+  assert.deepEqual(evidence.reportCommentIds, []);
+});
+
+test('copy-ready workflow rejects an empty required scope without running the bundled audit', () => {
+  const { preview, verified, plan, audit, gate } = runGuardedWorkflow({
+    AUDIT_INCLUDE_PATHS: 'missing/*', AUDIT_REQUIRE_ELIGIBLE_FILES: 'true',
+  });
+  assert.equal(preview.status, 1, preview.stdout);
+  assert.equal(preview.outputs['audit-plan'].scopeAccepted, false);
+  assert.equal(verified, null);
+  assert.equal(plan, null);
+  assert.equal(audit, null);
+  assert.equal(gate.status, 1, gate.logs);
+  assert.equal(gate.output, '');
+});
+
+test('copy-ready workflow rejects incomplete audit coverage when a file exceeds the byte limit', () => {
+  const { preview, verified, plan, audit, gate } = runGuardedWorkflow({ AUDIT_MAX_SOURCE_BYTES: '1' });
+  assert.equal(preview.status, 0, preview.stdout);
+  assert.equal(verified.status, 0, verified.logs);
+  assert.equal(plan.eligibleFiles, 1);
+  assert.equal(audit.status, 1, audit.stdout);
+  assert.ok(audit.calls.every(call => call.startsWith('GET ')), JSON.stringify(audit.calls));
+  assert.equal(audit.outputs['audit-coverage'].failedByStage.preProvider, 1);
+  assert.equal(audit.outputs['audit-coverage'].providerUsage.requestsAttempted, 0);
+  assert.equal(gate.status, 1, gate.logs);
+  assert.equal(gate.output, '');
 });
