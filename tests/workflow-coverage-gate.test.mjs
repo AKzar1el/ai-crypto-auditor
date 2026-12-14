@@ -333,6 +333,59 @@ test('offline review queue JSON projects only validated report links and require
   }
 });
 
+test('offline review queue accepts local evidence and trusted policy files without shell redirection', () => {
+  const confirmed = runGate();
+  assert.equal(confirmed.status, 0, confirmed.output);
+  const record = confirmed.evidence;
+  const policy = { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false };
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-files-'));
+  const evidenceFile = join(root, 'audit evidence.json');
+  const policyFile = join(root, 'trusted policy.json');
+  const marker = 'PRIVATE_FILE_MARKER';
+  writeFileSync(evidenceFile, JSON.stringify({ ...record, private: marker }), { flag: 'wx' });
+  writeFileSync(policyFile, JSON.stringify(policy), { flag: 'wx' });
+  const args = ['--evidence-file', evidenceFile, '--expected-limits-file', policyFile, '--review-queue-json'];
+  const run = (flags = args, input = '') => verifyRecord(input, record.pullRequestUrl, headSha, baseSha, flags);
+  const reject = result => {
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Coverage record rejected/);
+    assert.doesNotMatch(result.stderr, /PRIVATE_FILE_MARKER/);
+  };
+  try {
+    const accepted = run();
+    assert.equal(accepted.status, 0, accepted.stderr);
+    const previous = verifyRecord(JSON.stringify(record), record.pullRequestUrl, headSha, baseSha,
+      ['--expected-limits', JSON.stringify(policy), '--review-queue-json']);
+    assert.equal(previous.status, 0, previous.stderr);
+    assert.deepEqual(JSON.parse(accepted.stdout), JSON.parse(previous.stdout));
+    assert.doesNotMatch(accepted.stdout + accepted.stderr, /PRIVATE_FILE_MARKER/);
+    assert.equal(run(['--evidence-file', evidenceFile]).status, 0);
+    assert.equal(run(['--expected-limits-file', policyFile], JSON.stringify(record)).status, 0);
+    reject(run(['--evidence-file']));
+    reject(run(['--evidence-file', evidenceFile, '--evidence-file', evidenceFile]));
+    reject(run([...args, '--expected-limits', JSON.stringify(policy)]));
+    reject(run(['--evidence-file', evidenceFile, '--review-queue-json']));
+    reject(run(['--evidence-file', join(root, marker)]));
+    reject(run(['--evidence-file', root]));
+    writeFileSync(policyFile, JSON.stringify({ ...policy, maxAuditFiles: 24 }));
+    reject(run());
+    writeFileSync(policyFile, ' '.repeat(4097));
+    reject(run());
+    writeFileSync(policyFile, Buffer.from([0xff]));
+    reject(run());
+    writeFileSync(policyFile, JSON.stringify(policy));
+    writeFileSync(evidenceFile, ' '.repeat(262145));
+    reject(run());
+    writeFileSync(evidenceFile, Buffer.from([0xff]));
+    reject(run());
+  } finally {
+    unlinkSync(evidenceFile);
+    unlinkSync(policyFile);
+    rmdirSync(root);
+  }
+});
+
 test('review handoff uses the configured HTTPS enterprise origin', () => {
   const result = runGate({ GITHUB_SERVER_URL: 'https://git.example.test:8443' });
   assert.equal(result.status, 0, result.output);

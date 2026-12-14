@@ -1,5 +1,8 @@
 // Offline consumer for the guarded workflow's schemaVersion 1 coverage evidence.
 // Expected identity must come from trusted PR context, not the record itself.
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+
 class RejectedRecord extends Error {}
 const fail = message => { throw new RejectedRecord(message); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -10,6 +13,66 @@ const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const extensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py']);
 const numericLimits = ['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'];
 const policyFields = [...numericLimits, 'requireEligibleFiles'];
+
+const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json] (otherwise read evidence from stdin)';
+
+function parseOptions(args) {
+  const [expectedUrl, expectedHead, expectedBase, ...flags] = args;
+  if (!expectedUrl || !expectedHead || !expectedBase) fail(usage);
+  const options = { expectedUrl, expectedHead, expectedBase, queueJson: false };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--review-queue-json' && !options.queueJson) {
+      options.queueJson = true;
+      continue;
+    }
+    const key = flag === '--evidence-file' ? 'evidenceFile'
+      : flag === '--expected-limits-file' ? 'limitsFile'
+        : flag === '--expected-limits' ? 'rawLimits' : null;
+    if (!key || Object.hasOwn(options, key)) fail(usage);
+    const value = flags[++i];
+    if (value === undefined || value.startsWith('--') || (key !== 'rawLimits' && !value)) fail(usage);
+    options[key] = value;
+  }
+  const hasInline = Object.hasOwn(options, 'rawLimits');
+  if ((hasInline && options.limitsFile) || (options.queueJson && !hasInline && !options.limitsFile)) fail(usage);
+  return options;
+}
+
+async function readLocalFile(path, maxBytes, errorMessage) {
+  // Read only a bounded regular file; recheck the byte limit even if it grows after stat.
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > maxBytes) fail(errorMessage);
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) fail(errorMessage);
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, offset));
+  } catch {
+    fail(errorMessage);
+  } finally {
+    if (handle) await handle.close();
+  }
+}
+
+async function readEvidenceStdin() {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of process.stdin) {
+    bytes += chunk.length;
+    if (bytes > 262144) fail('Evidence exceeds the input limit.');
+    chunks.push(chunk);
+  }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); }
+  catch { fail('Malformed evidence JSON.'); }
+}
 
 function parseExpectedLimits(raw) {
   if (typeof raw !== 'string' || raw.length > 4096) fail('Invalid trusted limits.');
@@ -81,22 +144,16 @@ function verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits)
 }
 
 try {
-  const [expectedUrl, expectedHead, expectedBase, flag, rawLimits, outputFlag] = process.argv.slice(2);
-  const queueJson = process.argv.length === 8 && outputFlag === '--review-queue-json';
-  if (process.argv.length !== 5 && (flag !== '--expected-limits' || (process.argv.length !== 7 && !queueJson))) {
-    fail('Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--expected-limits JSON [--review-queue-json]] < evidence.json');
-  }
-  const expectedLimits = flag ? parseExpectedLimits(rawLimits) : undefined;
+  const { expectedUrl, expectedHead, expectedBase, queueJson, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
+  const expectedLimits = limitsFile
+    ? parseExpectedLimits(await readLocalFile(limitsFile, 4096, 'Invalid trusted limits.'))
+    : rawLimits !== undefined ? parseExpectedLimits(rawLimits) : undefined;
   // The supported 3,000-report record fits comfortably within this input bound.
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of process.stdin) {
-    bytes += chunk.length;
-    if (bytes > 262144) fail('Evidence exceeds the input limit.');
-    chunks.push(chunk);
-  }
+  const evidenceText = evidenceFile
+    ? await readLocalFile(evidenceFile, 262144, 'Unable to read valid evidence file within the input limit.')
+    : await readEvidenceStdin();
   let record;
-  try { record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
+  try { record = JSON.parse(evidenceText); }
   catch { fail('Malformed evidence JSON.'); }
   const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
   const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
