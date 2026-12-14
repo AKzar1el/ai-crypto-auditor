@@ -547,3 +547,76 @@ test('unavailable failure summary never changes rejection or publishes a review 
     if (summaryFile) assert.match(result.output, /Unable to write the coverage failure summary/);
   }
 });
+
+test('failed audit gate reconciles partial diagnostics without certifying coverage', () => {
+  const partialPlan = {
+    ...plan, changedFiles: 7, eligibleFiles: 4,
+    byExtension: { '.sol': { eligibleFiles: 2 }, '.py': { eligibleFiles: 2 } },
+  };
+  const partialCoverage = {
+    ...coverage, changedFiles: 7, eligibleFiles: 4, failedFiles: 3,
+    byExtension: {
+      '.sol': { eligibleFiles: 2, reportedFiles: 1, failedFiles: 1 },
+      '.py': { eligibleFiles: 2, reportedFiles: 0, failedFiles: 2 },
+    },
+    failedByStage: { preProvider: 1, provider: 1, publication: 1 },
+    providerUsage: { ...coverage.providerUsage, requestsAttempted: 3, sourceBytesAttempted: 200, remainingSourceBytes: 261944 },
+    privateText: 'PRIVATE_DIAGNOSTIC_MARKER',
+  };
+  const overrides = { AUDIT_RESULT: 'failure', AUDIT_PLAN: JSON.stringify(partialPlan) };
+  const result = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify(partialCoverage) });
+  assert.equal(result.status, 1, result.output);
+  assert.equal(result.rawOutputs, '');
+  assert.match(result.summary, /Reconciled partial diagnostics/);
+  assert.match(result.summary, /\| Confirmed reports \| 1 \|/);
+  assert.match(result.summary, /\| Failed before provider attempt \| 1 \|/);
+  assert.match(result.summary, /\| Failed at provider response \| 1 \|/);
+  assert.match(result.summary, /\| Failed at report publication \| 1 \|/);
+  assert.match(result.summary, /\| Provider requests attempted \| 3 \|/);
+  assert.match(result.summary, /inspect existing PR comments/i);
+  assert.doesNotMatch(result.summary + result.output, /PRIVATE_DIAGNOSTIC_MARKER|Verified audit review handoff|#issuecomment-/);
+
+  const inconsistent = [
+    { ...partialCoverage, headSha: 'c'.repeat(40) },
+    { ...partialCoverage, failedByStage: { ...partialCoverage.failedByStage, provider: 2 } },
+    { ...partialCoverage, byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 0, failedFiles: 2 }, '.py': { eligibleFiles: 2, reportedFiles: 0, failedFiles: 2 } } },
+    { ...partialCoverage, reportCommentIds: [0] },
+    { ...partialCoverage, providerUsage: { ...partialCoverage.providerUsage, requestsAttempted: 2 } },
+    { ...partialCoverage, providerUsage: { ...partialCoverage.providerUsage, remainingSourceBytes: 1 } },
+  ];
+  for (const invalid of inconsistent) {
+    const rejected = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify(invalid) });
+    assert.equal(rejected.status, 1, rejected.output);
+    assert.equal(rejected.rawOutputs, '');
+    assert.doesNotMatch(rejected.summary + rejected.output, /Reconciled partial diagnostics|PRIVATE_DIAGNOSTIC_MARKER/);
+  }
+  for (const status of ['cancelled', 'skipped', 'success']) {
+    const rejected = runGate({ ...overrides, AUDIT_RESULT: status, AUDIT_COVERAGE: JSON.stringify(partialCoverage) });
+    assert.equal(rejected.status, 1, rejected.output);
+    assert.equal(rejected.rawOutputs, '');
+    assert.doesNotMatch(rejected.summary, /Reconciled partial diagnostics/);
+  }
+});
+
+test('partial diagnostics distinguish pre-provider failures from attempted disclosure', () => {
+  const failed = {
+    ...coverage, reportedFiles: 0, failedFiles: 1, reportCommentIds: [],
+    byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 0, failedFiles: 1 } },
+    failedByStage: { preProvider: 1, provider: 0, publication: 0 },
+    providerUsage: { requestsAttempted: 0, sourceBytesAttempted: 0, sourceByteLimit: null, remainingSourceBytes: null },
+  };
+  const overrides = {
+    AUDIT_RESULT: 'failure', AUDIT_MAX_SOURCE_BYTES: '', AUDIT_MAX_TOTAL_SOURCE_BYTES: '',
+    AUDIT_PLAN: JSON.stringify({ ...plan, maxSourceBytes: null, maxTotalSourceBytes: null }),
+  };
+  const result = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify(failed) });
+  assert.equal(result.status, 1, result.output);
+  assert.equal(result.rawOutputs, '');
+  assert.match(result.summary, /Reconciled partial diagnostics/);
+  assert.match(result.summary, /\| Provider requests attempted \| 0 \|/);
+  assert.doesNotMatch(result.summary, /- Provider:|- Publication:/);
+  const invalid = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify({ ...failed, providerUsage: { ...failed.providerUsage, sourceBytesAttempted: 1 } }) });
+  assert.equal(invalid.status, 1, invalid.output);
+  assert.equal(invalid.rawOutputs, '');
+  assert.doesNotMatch(invalid.summary, /Reconciled partial diagnostics/);
+});
