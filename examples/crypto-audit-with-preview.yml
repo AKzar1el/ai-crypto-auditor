@@ -135,13 +135,37 @@ jobs:
     outputs:
       coverage: ${{ steps.audit.outputs.audit-coverage }}
     steps:
+      - name: Select matching provider settings
+        id: provider
+        env:
+          # Change only this reviewed setting to choose another supported provider.
+          AUDIT_PROVIDER: 'gemini'
+        run: |
+          node <<'AUDIT_PROVIDER_JS'
+          const provider = process.env.AUDIT_PROVIDER;
+          const allowed = new Set(['gemini', 'openai', 'anthropic', 'deepseek', 'groq', 'openrouter']);
+          if (!allowed.has(provider)) {
+            console.error('Select a supported lowercase audit provider in the workflow.');
+            process.exit(1);
+          }
+          // Only fixed, allowlisted setting names reach the secret and variable lookups.
+          // Never forward credentials through a step output or fall back to another provider.
+          const prefix = provider.toUpperCase();
+          try {
+            require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT,
+              `provider=${provider}\nsecret=${prefix}_API_KEY\nmodel_variable=${prefix}_MODEL\n`, 'utf8');
+          } catch {
+            console.error('Unable to publish provider setting names.');
+            process.exit(1);
+          }
+          AUDIT_PROVIDER_JS
       - name: Run AI audit
         id: audit
         uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
         with:
-          api-provider: gemini
-          api-key: ${{ secrets.GEMINI_API_KEY }}
-          model: ${{ vars.GEMINI_MODEL }}
+          api-provider: ${{ steps.provider.outputs.provider }}
+          api-key: ${{ secrets[steps.provider.outputs.secret] }}
+          model: ${{ vars[steps.provider.outputs.model_variable] }}
           include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
           exclude-paths: ${{ env.AUDIT_EXCLUDE_PATHS }}
           max-audit-files: ${{ env.AUDIT_MAX_FILES }}
