@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../examples/crypto-audit-with-preview.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const gate = workflow.split('\n  coverage:\n')[1] || '';
@@ -30,6 +31,18 @@ const emptyPlan = {
   byExtension: {},
   skippedByReason: { removed: 1, unsupported: 2, excluded: 1 },
 };
+
+const recordVerifier = fileURLToPath(new URL('../examples/verify-coverage-record.mjs', import.meta.url));
+
+function verifyRecord(raw, url = 'https://github.com/example/contracts/pull/42', head = headSha, base = baseSha) {
+  const result = spawnSync(process.execPath, [recordVerifier, url, head, base], {
+    input: raw, encoding: 'utf8', timeout: 5000, windowsHide: true,
+    env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {},
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  return result;
+}
 
 function runGate(overrides = {}) {
   assert.ok(script, 'The copy-ready workflow must include the executable coverage gate');
@@ -176,6 +189,55 @@ test('coverage gate accepts a mixed-language scope regardless of extension order
   assert.match(duplicate.summary, /Audit coverage not verified/);
   assert.match(duplicate.summary, /Confirmed report comment IDs were missing, invalid, duplicated or incomplete/);
   assert.doesNotMatch(duplicate.summary, /Verified audit review handoff|#issuecomment-/);
+});
+
+test('offline record verifier consumes actual gate records for reports and empty scope', () => {
+  const confirmed = runGate();
+  assert.equal(confirmed.status, 0, confirmed.output);
+  const accepted = verifyRecord(JSON.stringify(confirmed.evidence));
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /1 confirmed report\(s\).*not a security pass/);
+  const empty = runGate({ AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(empty.status, 0, empty.output);
+  const skipped = verifyRecord(JSON.stringify(empty.evidence));
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /No eligible files; no audit performed/);
+  const enterprise = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid' });
+  assert.equal(enterprise.status, 0, enterprise.output);
+  assert.equal(verifyRecord(JSON.stringify(enterprise.evidence), 'https://github.example.invalid/example/contracts/pull/42').status, 0);
+});
+
+test('offline record verifier rejects malformed, mismatched and inconsistent evidence without echoing private data', () => {
+  const result = runGate();
+  assert.equal(result.status, 0, result.output);
+  const record = result.evidence;
+  const raw = JSON.stringify(record);
+  const marker = 'PRIVATE_TEST_MARKER';
+  const mutations = [
+    { schemaVersion: 2 }, { outcome: 'no_eligible_files' }, { pullRequestUrl: null },
+    { pullRequestUrl: 'https://github.com/example/contracts/pull/43' }, { headSha: 'c'.repeat(40) },
+    { baseSha: 'c'.repeat(40) }, { reportedFiles: 0 }, { skippedByReason: { ...record.skippedByReason, excluded: 0 } },
+    { byExtension: { '.sol': { eligibleFiles: 1, reportedFiles: 0 } } }, { reportCommentIds: [0] },
+    { reportCommentIds: [] }, { limits: { ...record.limits, maxAuditFiles: 0 } },
+    { providerUsage: { ...record.providerUsage, requestsAttempted: 2 } },
+    { providerUsage: { ...record.providerUsage, remainingSourceBytes: 0 } },
+    { providerUsage: { ...record.providerUsage, sourceBytesAttempted: 65537, remainingSourceBytes: 262144 - 65537 } },
+  ];
+  for (const input of ['', '{' + marker, ...mutations.map(fields => JSON.stringify({ ...record, ...fields, private: marker }))]) {
+    const rejected = verifyRecord(input);
+    assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /Coverage record rejected/);
+    assert.doesNotMatch(rejected.stderr, /PRIVATE_TEST_MARKER/);
+  }
+  assert.equal(verifyRecord(raw, 'https://github.com/example/contracts/pull/43').status, 1);
+  assert.equal(verifyRecord(raw, 'http://github.com/example/contracts/pull/42').status, 1);
+  assert.equal(verifyRecord(raw, record.pullRequestUrl, 'c'.repeat(40)).status, 1);
+  assert.equal(verifyRecord(raw, record.pullRequestUrl, headSha, 'c'.repeat(40)).status, 1);
+  assert.equal(verifyRecord(' '.repeat(262145)).status, 1);
+  const extra = verifyRecord(JSON.stringify({ ...record, private: marker }));
+  assert.equal(extra.status, 0, extra.stderr);
+  assert.doesNotMatch(extra.stdout + extra.stderr, /PRIVATE_TEST_MARKER/);
 });
 
 test('review handoff uses the configured HTTPS enterprise origin', () => {
