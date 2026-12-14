@@ -273,6 +273,8 @@ For human review, open the **Verify audit coverage** job summary after a success
 
 The verified handoff also renders the reconciled coverage record directly in the final gate summary: changed, eligible, skipped and confirmed-report counts, skip reasons, supported-extension coverage, configured limits and recorded provider usage. Reviewers can assess the intended scope and budget alongside the report links without switching jobs or parsing JSON. Empty scopes explicitly show no provider usage; an unlimited budget is shown as not configured. Aggregate byte accounting does not establish individual file sizes, provider receipt, token usage, cost, or vulnerability status. The summary uses only fields already validated and published by the coverage gate.
 
+If the audit job fails but emits a consistent partial result for the expected PR revisions, the failed coverage gate also shows reconciled diagnostic counts and stage-specific recovery guidance. This helps distinguish source retrieval or budget failures from provider response and comment publication failures. Review existing comments before retrying an ambiguous publication, and inspect the audit job's errors before spending more provider requests. Missing, stale, inconsistent, cancelled or skipped results receive only the ordinary failure guidance. Partial diagnostics never publish a verified coverage record, review index, or report links, and the gate still fails.
+
 ## Contributing
 
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.

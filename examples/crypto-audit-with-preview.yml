@@ -196,7 +196,7 @@ jobs:
         run: |
           node <<'AUDIT_COVERAGE_JS'
           const env = process.env;
-          const fail = (message, nextStep = 'Open the coverage gate step logs and compare the scope and audit evidence with the configured policy. Do not weaken the gate to pass an incomplete audit.') => {
+          const fail = (message, nextStep = 'Open the coverage gate step logs and compare the scope and audit evidence with the configured policy. Do not weaken the gate to pass an incomplete audit.', diagnostics = []) => {
             console.error('Audit coverage gate failed: ' + message);
             // Only gate-owned messages reach the summary, never raw action outputs or provider content.
             if (env.GITHUB_STEP_SUMMARY) {
@@ -207,6 +207,7 @@ jobs:
                 '',
                 '**Next step:** ' + nextStep,
                 '',
+                ...diagnostics,
                 'The coverage check failed; no verified review index was issued. This is not a security pass. Some reports may already have been published.',
               ];
               try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
@@ -296,10 +297,11 @@ jobs:
             fail('Invalid configured required-eligibility policy.');
           }
           const expectedRequireEligible = eligibility === 'true';
-          const matchesProviderUsage = (coverage) => {
+          const matchesProviderUsage = (coverage, expectedRequests = coverage.reportedFiles) => {
             const usage = coverage.providerUsage;
-            if (!isObject(usage) || usage.requestsAttempted !== coverage.reportedFiles
-                || !isByteCount(usage.sourceBytesAttempted) || usage.sourceByteLimit !== expectedBudget) {
+            if (!isObject(usage) || usage.requestsAttempted !== expectedRequests
+                || !isByteCount(usage.sourceBytesAttempted) || usage.sourceByteLimit !== expectedBudget
+                || (expectedRequests === 0 && usage.sourceBytesAttempted !== 0)) {
               return false;
             }
             // Aggregate evidence can disprove a per-file bound, but cannot prove every individual size.
@@ -337,6 +339,49 @@ jobs:
             && isObject(value.skippedByReason)
             && skipKeys.every(key => isCount(value.skippedByReason[key]))
             && skipKeys.reduce((total, key) => total + value.skippedByReason[key], 0) === value.skippedFiles;
+
+          // Failed jobs can still emit revision-checked partial counts. Reconcile them
+          // for human triage only; never issue the successful coverage outputs.
+          const partialDiagnostics = plan => {
+            let coverage;
+            try { coverage = JSON.parse(env.AUDIT_COVERAGE); } catch { return []; }
+            if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])
+                || !skipKeys.every(key => coverage.skippedByReason[key] === plan.skippedByReason[key])
+                || !isCount(coverage.reportedFiles) || !isCount(coverage.failedFiles) || coverage.failedFiles === 0
+                || coverage.reportedFiles + coverage.failedFiles !== plan.eligibleFiles) return [];
+            const stages = coverage.failedByStage;
+            const stageKeys = ['preProvider', 'provider', 'publication'];
+            if (!isObject(stages) || !stageKeys.every(key => isCount(stages[key]))
+                || stageKeys.reduce((total, key) => total + stages[key], 0) !== coverage.failedFiles) return [];
+            if (!isExtensionScope(coverage) || Object.keys(plan.byExtension).length !== Object.keys(coverage.byExtension).length) return [];
+            const entries = Object.entries(plan.byExtension);
+            if (!entries.every(([extension, planned]) => {
+              const audited = coverage.byExtension[extension];
+              return isObject(audited) && audited.eligibleFiles === planned.eligibleFiles
+                && isCount(audited.reportedFiles) && isCount(audited.failedFiles)
+                && audited.reportedFiles + audited.failedFiles === planned.eligibleFiles;
+            }) || entries.reduce((total, [extension]) => total + coverage.byExtension[extension].reportedFiles, 0) !== coverage.reportedFiles) return [];
+            const ids = coverage.reportCommentIds;
+            if (!Array.isArray(ids) || ids.length !== coverage.reportedFiles
+                || !ids.every(id => Number.isSafeInteger(id) && id > 0) || new Set(ids).size !== ids.length
+                || !matchesProviderUsage(coverage, coverage.reportedFiles + stages.provider + stages.publication)) return [];
+            const lines = ['### Reconciled partial diagnostics', '',
+              'The failed action reported these consistent aggregate counts for the expected revisions. They are diagnostic only, not verified complete coverage.', '',
+              '| Measure | Count |', '| --- | ---: |',
+              `| Eligible files | ${plan.eligibleFiles} |`,
+              `| Confirmed reports | ${coverage.reportedFiles} |`,
+              `| Failed audits | ${coverage.failedFiles} |`,
+              `| Failed before provider attempt | ${stages.preProvider} |`,
+              `| Failed at provider response | ${stages.provider} |`,
+              `| Failed at report publication | ${stages.publication} |`,
+              `| Provider requests attempted | ${coverage.providerUsage.requestsAttempted} |`,
+              `| Source bytes attempted | ${coverage.providerUsage.sourceBytesAttempted} |`, ''];
+            if (stages.preProvider) lines.push('- Before provider: inspect source retrieval, blob identity and configured source limits in the audit job.');
+            if (stages.provider) lines.push('- Provider: inspect provider configuration and sanitized response errors before considering another request.');
+            if (stages.publication) lines.push('- Publication: inspect existing PR comments and publication errors before retrying; an ambiguous write may already have created a comment.');
+            lines.push('', 'Attempted source bytes do not establish provider receipt, tokens or monetary cost.', '');
+            return lines;
+          };
 
           const publishEvidence = (plan, coverage, ids) => {
             // Project only verified, bounded fields; never forward raw provider or action output.
@@ -411,7 +456,7 @@ jobs:
             writeReviewSummary(evidence);
           } else {
             if (env.AUDIT_RESULT !== 'success') {
-              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.', 'Open the audit job to diagnose failures or cancellation. If it was intentionally skipped, use a separately authorized trusted audit workflow; do not expose credentials to untrusted PRs.');
+              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.', 'Open the audit job to diagnose failures or cancellation. If it was intentionally skipped, use a separately authorized trusted audit workflow; do not expose credentials to untrusted PRs.', env.AUDIT_RESULT === 'failure' ? partialDiagnostics(plan) : []);
             }
             const coverage = parse(env.AUDIT_COVERAGE, 'audit coverage');
             if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])
