@@ -26,7 +26,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      plan: ${{ steps.preview.outputs.audit-plan }}
+      plan: ${{ steps.verify.outputs.plan }}
     steps:
       - name: Preview audit scope
         id: preview
@@ -39,6 +39,83 @@ jobs:
           max-source-bytes: ${{ env.AUDIT_MAX_SOURCE_BYTES }}
           max-total-source-bytes: ${{ env.AUDIT_MAX_TOTAL_SOURCE_BYTES }}
           require-eligible-files: ${{ env.AUDIT_REQUIRE_ELIGIBLE_FILES }}
-      - name: Require verified scope output
-        if: steps.preview.outputs.audit-plan == ''
-        run: exit 1
+      - name: Verify scope plan before provider access
+        id: verify
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          AUDIT_PLAN: ${{ steps.preview.outputs.audit-plan }}
+        run: |
+          node <<'AUDIT_SCOPE_JS'
+          const env = process.env;
+          const fail = message => {
+            console.error('Scope plan verification failed: ' + message);
+            process.exit(1);
+          };
+          const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+          const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 3000;
+          const limit = name => {
+            const raw = env[name] ?? '';
+            if (raw === '') return null;
+            const value = Number(raw);
+            if (!Number.isSafeInteger(value) || value < 1 || String(value) !== raw.trim()) {
+              fail('Invalid configured ' + name + '.');
+            }
+            return value;
+          };
+          const maxAuditFiles = limit('AUDIT_MAX_FILES');
+          const maxSourceBytes = limit('AUDIT_MAX_SOURCE_BYTES');
+          const maxTotalSourceBytes = limit('AUDIT_MAX_TOTAL_SOURCE_BYTES');
+          const rawEligibility = env.AUDIT_REQUIRE_ELIGIBLE_FILES ?? '';
+          const eligibility = rawEligibility.trim().toLowerCase();
+          if (rawEligibility !== '' && eligibility !== 'true' && eligibility !== 'false') {
+            fail('Invalid configured required-eligibility policy.');
+          }
+          const requireEligibleFiles = eligibility === 'true';
+          if (!/^[0-9a-f]{40}$/.test(env.EXPECTED_HEAD) || !/^[0-9a-f]{40}$/.test(env.EXPECTED_BASE)) {
+            fail('Invalid pull request revision metadata.');
+          }
+          let plan;
+          try { plan = JSON.parse(env.AUDIT_PLAN); }
+          catch { fail('Missing or malformed scope plan.'); }
+          if (!isObject(plan) || plan.scopeAccepted !== true
+              || plan.headSha !== env.EXPECTED_HEAD || plan.baseSha !== env.EXPECTED_BASE) {
+            fail('Plan was rejected or did not match the pull request revision.');
+          }
+          if (plan.maxAuditFiles !== maxAuditFiles || plan.maxSourceBytes !== maxSourceBytes
+              || plan.maxTotalSourceBytes !== maxTotalSourceBytes || plan.requireEligibleFiles !== requireEligibleFiles) {
+            fail('Plan did not match the configured limits or required-eligibility policy.');
+          }
+          const countKeys = ['changedFiles', 'eligibleFiles', 'skippedFiles'];
+          const skipKeys = ['removed', 'unsupported', 'excluded'];
+          if (!countKeys.every(key => isCount(plan[key]))
+              || plan.eligibleFiles + plan.skippedFiles !== plan.changedFiles
+              || !isObject(plan.skippedByReason)
+              || !skipKeys.every(key => isCount(plan.skippedByReason[key]))
+              || skipKeys.reduce((total, key) => total + plan.skippedByReason[key], 0) !== plan.skippedFiles) {
+            fail('Plan counts were missing or inconsistent.');
+          }
+          if ((maxAuditFiles !== null && plan.eligibleFiles > maxAuditFiles)
+              || (requireEligibleFiles && plan.eligibleFiles === 0)) {
+            fail('Accepted plan contradicted the configured eligibility policy.');
+          }
+          const allowedExtensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py']);
+          if (!isObject(plan.byExtension)) fail('Missing per-extension scope counts.');
+          const entries = Object.entries(plan.byExtension);
+          if (!entries.every(([extension, counts]) => allowedExtensions.has(extension)
+                && isObject(counts) && isCount(counts.eligibleFiles) && counts.eligibleFiles > 0)
+              || entries.reduce((total, [, counts]) => total + counts.eligibleFiles, 0) !== plan.eligibleFiles) {
+            fail('Per-extension scope counts were inconsistent.');
+          }
+          // Forward only the validated scope contract, not arbitrary fields from the action output.
+          const verified = {
+            headSha: plan.headSha, baseSha: plan.baseSha,
+            changedFiles: plan.changedFiles, eligibleFiles: plan.eligibleFiles, skippedFiles: plan.skippedFiles,
+            skippedByReason: Object.fromEntries(skipKeys.map(key => [key, plan.skippedByReason[key]])),
+            byExtension: Object.fromEntries(entries.map(([extension, counts]) => [extension, { eligibleFiles: counts.eligibleFiles }])),
+            maxAuditFiles, maxSourceBytes, maxTotalSourceBytes, requireEligibleFiles, scopeAccepted: true,
+          };
+          try { require('node:fs').appendFileSync(env.GITHUB_OUTPUT, 'plan=' + JSON.stringify(verified) + '\n', 'utf8'); }
+          catch { fail('Unable to publish verified scope plan.'); }
+          console.log('Scope plan matches the event, counts and configured limits. No audit coverage or source sizes verified.');
+          AUDIT_SCOPE_JS
