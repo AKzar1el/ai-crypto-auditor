@@ -189,6 +189,7 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
           EXPECTED_PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUDIT_ACCESS_ALLOWED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           AUDIT_RESULT: ${{ needs.audit.result }}
           AUDIT_PLAN: ${{ needs.scope.outputs.plan }}
@@ -447,6 +448,19 @@ jobs:
             fail('Scope plan did not contain valid per-extension eligible counts.');
           }
 
+          // Recheck the same event policy used by the provider job, independently of its result.
+          if (env.AUDIT_ACCESS_ALLOWED !== 'true' && env.AUDIT_ACCESS_ALLOWED !== 'false') {
+            fail('Missing or invalid provider access policy context.');
+          }
+          if (env.AUDIT_ACCESS_ALLOWED === 'false') {
+            if (env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
+              fail('Audit outcome contradicted the provider access policy.', 'Inspect the workflow and audit job for unexpected execution or disclosure. Do not retry with credentials or accept any reports as verified coverage.');
+            }
+            if (plan.eligibleFiles > 0) {
+              fail('Eligible files were not audited because provider access is intentionally withheld for fork or Dependabot PRs.', 'Use a separately authorized trusted audit workflow. Do not expose provider credentials to untrusted PRs.');
+            }
+          }
+
           if (plan.eligibleFiles === 0) {
             if (plan.requireEligibleFiles || env.AUDIT_RESULT !== 'skipped' || env.AUDIT_COVERAGE) {
               fail('Unexpected audit outcome for a zero-eligible scope.');
@@ -456,7 +470,7 @@ jobs:
             writeReviewSummary(evidence);
           } else {
             if (env.AUDIT_RESULT !== 'success') {
-              fail('Expected reports for eligible files, but the audit job did not succeed. Fork and Dependabot PRs are intentionally not given provider credentials.', 'Open the audit job to diagnose failures or cancellation. If it was intentionally skipped, use a separately authorized trusted audit workflow; do not expose credentials to untrusted PRs.', env.AUDIT_RESULT === 'failure' ? partialDiagnostics(plan) : []);
+              fail('Expected reports for eligible files, but the audit job did not succeed.', 'Open the audit job to diagnose failures, cancellation or an unexpected skip. Do not weaken the coverage gate.', env.AUDIT_RESULT === 'failure' ? partialDiagnostics(plan) : []);
             }
             const coverage = parse(env.AUDIT_COVERAGE, 'audit coverage');
             if (!isScope(coverage) || !countKeys.every(key => coverage[key] === plan[key])

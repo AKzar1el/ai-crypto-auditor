@@ -58,6 +58,7 @@ function runGate(overrides = {}) {
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         EXPECTED_HEAD: headSha,
         EXPECTED_BASE: baseSha,
+        AUDIT_ACCESS_ALLOWED: 'true',
         SCOPE_RESULT: 'success',
         AUDIT_RESULT: 'success',
         AUDIT_MAX_FILES: '25',
@@ -112,6 +113,7 @@ test('copy-ready coverage gate runs regardless of dependency results and needs n
     EXPECTED_HEAD: 'github.event.pull_request.head.sha',
     EXPECTED_BASE: 'github.event.pull_request.base.sha',
     EXPECTED_PR_NUMBER: 'github.event.pull_request.number',
+    AUDIT_ACCESS_ALLOWED: "github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'",
     SCOPE_RESULT: 'needs.scope.result',
     AUDIT_RESULT: 'needs.audit.result',
     AUDIT_PLAN: 'needs.scope.outputs.plan',
@@ -178,6 +180,37 @@ test('coverage gate accepts a verified zero-eligible plan with an intentionally 
   assert.match(result.summary, /\| Unsupported \| 2 \|/);
   assert.match(result.summary, /No provider usage recorded/);
   assert.doesNotMatch(result.summary, /Source bytes attempted|Remaining source-byte budget/);
+});
+
+test('coverage gate independently enforces the event provider access policy', () => {
+  const withheld = runGate({ AUDIT_ACCESS_ALLOWED: 'false', AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(withheld.status, 1, withheld.output);
+  assert.match(withheld.summary, /intentionally withheld for fork or Dependabot PRs/);
+  assert.match(withheld.summary, /separately authorized trusted audit workflow/);
+  for (const overrides of [
+    { AUDIT_ACCESS_ALLOWED: 'false' },
+    { AUDIT_ACCESS_ALLOWED: 'false', AUDIT_RESULT: 'skipped' },
+    { AUDIT_ACCESS_ALLOWED: 'false', AUDIT_RESULT: 'failure', AUDIT_COVERAGE: '' },
+    { AUDIT_ACCESS_ALLOWED: 'false', AUDIT_PLAN: JSON.stringify(emptyPlan) },
+  ]) {
+    const result = runGate(overrides);
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.summary, /contradicted the provider access policy/);
+    assert.equal(result.rawOutputs, '');
+    assert.doesNotMatch(result.summary, /Verified audit review handoff|#issuecomment-/);
+  }
+  for (const value of ['', 'PRIVATE_TEST_MARKER']) {
+    const result = runGate({ AUDIT_ACCESS_ALLOWED: value });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /Missing or invalid provider access policy context/);
+    assert.equal(result.rawOutputs, '');
+    assert.doesNotMatch(result.output + result.summary, /PRIVATE_TEST_MARKER/);
+  }
+  assert.equal(withheld.rawOutputs, '');
+  const empty = runGate({ AUDIT_ACCESS_ALLOWED: 'false', AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(empty.status, 0, empty.output);
+  assert.equal(empty.evidence.outcome, 'no_eligible_files');
+  assert.equal(empty.reviewIndex, '');
 });
 
 test('coverage gate accepts a mixed-language scope regardless of extension order', () => {

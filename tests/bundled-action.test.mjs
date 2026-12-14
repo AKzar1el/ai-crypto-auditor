@@ -185,7 +185,7 @@ function runWorkflowGate(marker, policy, evidence) {
   }
 }
 
-function runGuardedWorkflow(overrides = {}, provider = 'gemini') {
+function runGuardedWorkflow(overrides = {}, provider = 'gemini', accessAllowed = true) {
   const policy = { ...examplePolicy, ...overrides };
   const inputs = workflowInputs(policy);
   const preview = invokeBundle({ ...inputs, 'INPUT_SCOPE-PREVIEW': 'true' });
@@ -197,7 +197,7 @@ function runGuardedWorkflow(overrides = {}, provider = 'gemini') {
   const accepted = verified?.status === 0;
   if (accepted) assert.ok(verified.output.startsWith('plan='), verified.logs);
   const plan = accepted ? JSON.parse(verified.output.slice('plan='.length)) : null;
-  const selection = plan?.eligibleFiles > 0 ? runWorkflowGate('AUDIT_PROVIDER_JS', policy, {
+  const selection = accessAllowed && plan?.eligibleFiles > 0 ? runWorkflowGate('AUDIT_PROVIDER_JS', policy, {
     AUDIT_PROVIDER: provider,
   }) : null;
   const selected = selection?.status === 0 ? Object.fromEntries(selection.output.split('\n').map(line => line.split('='))) : null;
@@ -208,12 +208,24 @@ function runGuardedWorkflow(overrides = {}, provider = 'gemini') {
   }) : null;
   const gate = runWorkflowGate('AUDIT_COVERAGE_JS', policy, {
     SCOPE_RESULT: accepted ? 'success' : 'failure',
+    AUDIT_ACCESS_ALLOWED: String(accessAllowed),
     AUDIT_RESULT: selection?.status !== 0 && selection !== null ? 'failure' : audit === null ? 'skipped' : audit.status === 0 ? 'success' : 'failure',
     AUDIT_PLAN: plan === null ? '' : JSON.stringify(plan),
     AUDIT_COVERAGE: audit?.outputs['audit-coverage'] ? JSON.stringify(audit.outputs['audit-coverage']) : '',
   });
   return { preview, verified, plan, selection, audit, gate };
 }
+
+test('guarded workflow withholds provider selection and rejects eligible scope without provider access', () => {
+  const { preview, plan, selection, audit, gate } = runGuardedWorkflow({}, 'gemini', false);
+  assert.equal(preview.status, 0);
+  assert.ok(plan.eligibleFiles > 0);
+  assert.equal(selection, null);
+  assert.equal(audit, null);
+  assert.equal(gate.status, 1);
+  assert.equal(gate.output, '');
+  assert.match(gate.logs, /intentionally withheld for fork or Dependabot PRs/);
+});
 
 test('copy-ready workflow wires the verified scope into the guarded provider job', () => {
   const auditJob = workflow.split('\n  audit:\n')[1].split('\n  coverage:\n')[0];
