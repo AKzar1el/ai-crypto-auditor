@@ -34,8 +34,8 @@ const emptyPlan = {
 
 const recordVerifier = fileURLToPath(new URL('../examples/verify-coverage-record.mjs', import.meta.url));
 
-function verifyRecord(raw, url = 'https://github.com/example/contracts/pull/42', head = headSha, base = baseSha) {
-  const result = spawnSync(process.execPath, [recordVerifier, url, head, base], {
+function verifyRecord(raw, url = 'https://github.com/example/contracts/pull/42', head = headSha, base = baseSha, args = []) {
+  const result = spawnSync(process.execPath, [recordVerifier, url, head, base, ...args], {
     input: raw, encoding: 'utf8', timeout: 5000, windowsHide: true,
     env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {},
   });
@@ -238,6 +238,42 @@ test('offline record verifier rejects malformed, mismatched and inconsistent evi
   const extra = verifyRecord(JSON.stringify({ ...record, private: marker }));
   assert.equal(extra.status, 0, extra.stderr);
   assert.doesNotMatch(extra.stdout + extra.stderr, /PRIVATE_TEST_MARKER/);
+});
+
+test('offline record verifier independently checks trusted numeric limits and eligibility policy', () => {
+  const confirmed = runGate();
+  assert.equal(confirmed.status, 0, confirmed.output);
+  const record = confirmed.evidence;
+  const raw = JSON.stringify(record);
+  const trustedLimits = { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false };
+  const check = (input, policy) => verifyRecord(input, record.pullRequestUrl, headSha, baseSha, ['--expected-limits', policy]);
+  const accepted = check(raw, JSON.stringify(trustedLimits));
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /Recorded limits match trusted input/);
+  assert.match(verifyRecord(raw).stdout, /Recorded limits were not compared with trusted input/);
+  for (const change of [{ maxAuditFiles: null }, { maxSourceBytes: 32768 }, { maxTotalSourceBytes: 131072 }, { requireEligibleFiles: true }]) {
+    const mismatch = check(raw, JSON.stringify({ ...trustedLimits, ...change }));
+    assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr);
+    assert.equal(mismatch.stdout, '');
+    assert.match(mismatch.stderr, /Recorded limits do not match the trusted limits/);
+  }
+  // Internally consistent evidence can still describe a different authorized policy.
+  const relaxed = JSON.stringify({ ...record, limits: { ...record.limits, maxAuditFiles: null } });
+  assert.equal(verifyRecord(relaxed).status, 0);
+  assert.equal(check(relaxed, JSON.stringify(trustedLimits)).status, 1);
+  const empty = runGate({ AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(empty.status, 0, empty.output);
+  assert.equal(check(JSON.stringify(empty.evidence), JSON.stringify(trustedLimits)).status, 0);
+  assert.equal(check(JSON.stringify(empty.evidence), JSON.stringify({ ...trustedLimits, requireEligibleFiles: true })).status, 1);
+  for (const invalid of ['', '{PRIVATE_POLICY_MARKER', 'null', '{}', JSON.stringify({ ...trustedLimits, maxAuditFiles: 0 }), JSON.stringify({ ...trustedLimits, requireEligibleFiles: 'false' }), JSON.stringify({ ...trustedLimits, private: 'PRIVATE_POLICY_MARKER' })]) {
+    const rejected = check(raw, invalid);
+    assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /Invalid trusted limits/);
+    assert.doesNotMatch(rejected.stderr, /PRIVATE_POLICY_MARKER/);
+  }
+  assert.equal(verifyRecord(raw, record.pullRequestUrl, headSha, baseSha, ['--expected-limits']).status, 1);
+  assert.equal(verifyRecord(raw, record.pullRequestUrl, headSha, baseSha, ['--other', '{}']).status, 1);
 });
 
 test('review handoff uses the configured HTTPS enterprise origin', () => {
