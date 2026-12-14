@@ -277,6 +277,14 @@ jobs:
                 if (ids.length > 200) lines.push('', `Showing the first 200 of ${ids.length} reports. Use the complete review index for the remaining reports.`);
               }
             }
+            // Make the exact validated record copyable without exposing additional report IDs.
+            if (evidence.pullRequestUrl && ids.length <= 200) {
+              lines.push('', '<details>', '<summary>Copy verified coverage JSON for offline review</summary>', '',
+                'Save the JSON as a UTF-8 file and verify it against independently trusted PR revisions and limits. This record is not proof of authenticity or a security pass.', '',
+                '```json', JSON.stringify(evidence, null, 2), '```', '', '</details>');
+            } else {
+              lines.push('', 'For offline review, consume the complete coverage_evidence job output with independently trusted PR context.');
+            }
             try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
             catch { console.warn('Unable to write the review handoff summary; verified outputs are unchanged.'); }
           };
