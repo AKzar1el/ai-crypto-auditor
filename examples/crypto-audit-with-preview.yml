@@ -159,6 +159,17 @@ jobs:
             process.exit(1);
           }
           AUDIT_PROVIDER_JS
+      - name: Require an explicitly configured provider model
+        env:
+          AUDIT_MODEL_CONFIGURED: ${{ vars[steps.provider.outputs.model_variable] != '' }}
+        run: |
+          node <<'AUDIT_MODEL_JS'
+          // A missing repository variable must not silently select the action's default model.
+          if (process.env.AUDIT_MODEL_CONFIGURED !== 'true') {
+            console.error('Set the selected provider model repository variable before running a guarded audit.');
+            process.exit(1);
+          }
+          AUDIT_MODEL_JS
       - name: Run AI audit
         id: audit
         uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51

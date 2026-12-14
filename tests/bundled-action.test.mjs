@@ -185,7 +185,7 @@ function runWorkflowGate(marker, policy, evidence) {
   }
 }
 
-function runGuardedWorkflow(overrides = {}, provider = 'gemini', accessAllowed = true) {
+function runGuardedWorkflow(overrides = {}, provider = 'gemini', accessAllowed = true, modelOverrides = {}) {
   const policy = { ...examplePolicy, ...overrides };
   const inputs = workflowInputs(policy);
   const preview = invokeBundle({ ...inputs, 'INPUT_SCOPE-PREVIEW': 'true' });
@@ -202,18 +202,21 @@ function runGuardedWorkflow(overrides = {}, provider = 'gemini', accessAllowed =
   }) : null;
   const selected = selection?.status === 0 ? Object.fromEntries(selection.output.split('\n').map(line => line.split('='))) : null;
   const secrets = Object.fromEntries(Object.keys(providerEndpoints).map(name => [name.toUpperCase() + '_API_KEY', 'synthetic-provider-key']));
-  const models = Object.fromEntries(Object.keys(providerEndpoints).map(name => [name.toUpperCase() + '_MODEL', 'synthetic-model']));
-  const audit = selected ? invokeBundle({
+  const models = { ...Object.fromEntries(Object.keys(providerEndpoints).map(name => [name.toUpperCase() + '_MODEL', 'synthetic-model'])), ...modelOverrides };
+  const modelGate = selected ? runWorkflowGate('AUDIT_MODEL_JS', policy, {
+    AUDIT_MODEL_CONFIGURED: String((models[selected.model_variable] ?? '') !== ''),
+  }) : null;
+  const audit = modelGate?.status === 0 ? invokeBundle({
     ...inputs, 'INPUT_API-PROVIDER': selected.provider, 'INPUT_API-KEY': secrets[selected.secret], 'INPUT_MODEL': models[selected.model_variable],
   }) : null;
   const gate = runWorkflowGate('AUDIT_COVERAGE_JS', policy, {
     SCOPE_RESULT: accepted ? 'success' : 'failure',
     AUDIT_ACCESS_ALLOWED: String(accessAllowed),
-    AUDIT_RESULT: selection?.status !== 0 && selection !== null ? 'failure' : audit === null ? 'skipped' : audit.status === 0 ? 'success' : 'failure',
+    AUDIT_RESULT: (selection !== null && selection.status !== 0) || (modelGate !== null && modelGate.status !== 0) ? 'failure' : audit === null ? 'skipped' : audit.status === 0 ? 'success' : 'failure',
     AUDIT_PLAN: plan === null ? '' : JSON.stringify(plan),
     AUDIT_COVERAGE: audit?.outputs['audit-coverage'] ? JSON.stringify(audit.outputs['audit-coverage']) : '',
   });
-  return { preview, verified, plan, selection, audit, gate };
+  return { preview, verified, plan, selection, modelGate, audit, gate };
 }
 
 test('guarded workflow withholds provider selection and rejects eligible scope without provider access', () => {
@@ -233,6 +236,8 @@ test('copy-ready workflow wires the verified scope into the guarded provider job
   assert.match(auditJob, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n\s+github\.actor != 'dependabot\[bot\]' &&\n\s+needs\.scope\.outputs\.plan != '' &&\n\s+fromJSON\(needs\.scope\.outputs\.plan\)\.eligibleFiles > 0/);
   assert.match(auditJob, /AUDIT_PROVIDER: 'gemini'/);
   assert.match(auditJob, /id: provider\n/);
+  assert.match(auditJob, /AUDIT_PROVIDER_JS\n\s+- name: Require an explicitly configured provider model\n\s+env:\n\s+AUDIT_MODEL_CONFIGURED: \$\{\{ vars\[steps\.provider\.outputs\.model_variable\] != '' \}\}/);
+  assert.match(auditJob, /AUDIT_MODEL_JS\n\s+- name: Run AI audit/);
   assert.match(auditJob, /api-provider: \$\{\{ steps\.provider\.outputs\.provider \}\}\n\s+api-key: \$\{\{ secrets\[steps\.provider\.outputs\.secret\] \}\}\n\s+model: \$\{\{ vars\[steps\.provider\.outputs\.model_variable\] \}\}/);
   assert.doesNotMatch(workflow.split('\n  audit:\n')[0], /secrets\[|AUDIT_PROVIDER/);
   for (const [name, input] of Object.entries(inputNames)) {
@@ -244,9 +249,11 @@ test('copy-ready workflow wires the verified scope into the guarded provider job
 
 for (const [provider, endpoint] of Object.entries(providerEndpoints)) {
   test(`guarded workflow selects only the matching ${provider} credential and model`, () => {
-    const { selection, audit, gate } = runGuardedWorkflow({}, provider);
+    const { selection, modelGate, audit, gate } = runGuardedWorkflow({}, provider);
     assert.equal(selection.status, 0, selection.logs);
     assert.equal(selection.output, `provider=${provider}\nsecret=${provider.toUpperCase()}_API_KEY\nmodel_variable=${provider.toUpperCase()}_MODEL`);
+    assert.equal(modelGate.status, 0, modelGate.logs);
+    assert.equal(modelGate.output, '');
     assert.equal(audit.status, 0, audit.stdout);
     assert.ok(audit.calls.includes('POST ' + endpoint));
     assert.equal(gate.status, 0, gate.logs);
@@ -261,6 +268,23 @@ test('guarded workflow rejects arbitrary provider selections before provider or 
     assert.doesNotMatch(selection.logs, /GITHUB_TOKEN|__proto__/);
     assert.equal(audit, null);
     assert.equal(gate.status, 1, gate.logs);
+  }
+});
+
+test('guarded workflow rejects a missing selected model even when other provider models are configured', () => {
+  for (const [provider, value] of [['gemini', undefined], ['openrouter', '']]) {
+    const { preview, selection, modelGate, audit, gate } = runGuardedWorkflow({}, provider, true, {
+      [provider.toUpperCase() + '_MODEL']: value,
+    });
+    assert.equal(preview.status, 0, preview.stdout);
+    assert.deepEqual(preview.calls, listing);
+    assert.equal(selection.status, 0, selection.logs);
+    assert.equal(modelGate.status, 1, modelGate.logs);
+    assert.match(modelGate.logs, /Set the selected provider model repository variable/);
+    assert.equal(modelGate.output, '');
+    assert.equal(audit, null);
+    assert.equal(gate.status, 1, gate.logs);
+    assert.equal(gate.output, '');
   }
 });
 
