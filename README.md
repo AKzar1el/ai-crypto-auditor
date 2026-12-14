@@ -147,7 +147,7 @@ For downstream review or audit-record workflows, the same revision-verified `aud
 ### 1. Configure the provider
 Add your Gemini API key as an Actions repository secret named `GEMINI_API_KEY`. Create an Actions repository variable named `GEMINI_MODEL` containing a bare model ID available to your Gemini account. The example uses these values through the current `api-key` and `model` inputs.
 
-Gemini is the default in the examples, but the action also supports the providers below. To use a different provider, explicitly replace **all three** provider settings in the audit step (in either the basic or copy-ready guarded workflow). Create only the corresponding secret and model variable; the names below are suggested repository settings, not action defaults.
+Gemini is the default in the examples, but the action also supports the providers below. In the copy-ready guarded workflow, change only `AUDIT_PROVIDER` in the **Select matching provider settings** step to the desired lowercase provider. That step selects the matching secret and model variable by name; it never falls back to another provider. Create only the corresponding secret and model variable. In the basic workflow, explicitly replace all three provider settings in the audit step instead. These names are repository settings, not action defaults.
 
 | `api-provider` | `api-key` repository secret | `model` repository variable |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ Gemini is the default in the examples, but the action also supports the provider
 | `groq` | `GROQ_API_KEY` | `GROQ_MODEL` |
 | `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` |
 
-For example, replace the Gemini provider settings in the audit step's existing `with:` block with:
+For example, in the basic workflow, replace the Gemini provider settings in the audit step's existing `with:` block with:
 
 ```yaml
 api-provider: openai
@@ -230,7 +230,7 @@ The preview's `byExtension` object and job summary show eligible counts by exten
 
 ### Copy-ready preview and audit workflow
 
-For a complete three-job setup, copy [`examples/crypto-audit-with-preview.yml`](examples/crypto-audit-with-preview.yml) to `.github/workflows/crypto-audit.yml` in your repository. Review the approved path filters and source limits in its shared `env` section, then configure the Gemini secret and model variable described above. The preview and audit jobs use the same reviewed action commit and scope configuration; update both pinned references together when upgrading. The pinned revision includes review-ready finding guidance, links from each report to its audited source revision, per-extension coverage counts, and confirmed report comment IDs.
+For a complete three-job setup, copy [`examples/crypto-audit-with-preview.yml`](examples/crypto-audit-with-preview.yml) to `.github/workflows/crypto-audit.yml` in your repository. Review the approved path filters and source limits in its shared `env` section, then select an authorized provider in `AUDIT_PROVIDER` and configure its matching secret and model variable from the table above. Existing Gemini settings work unchanged. The selection is a reviewed workflow setting, not a value derived from PR content. Unsupported or empty selections fail before the action runs; missing provider credentials are rejected by the action rather than falling back to another secret. Only the selected key is passed to the action, not the selection step or the preview job. The preview and audit jobs use the same reviewed action commit and scope configuration; update both pinned references together when upgrading. The pinned revision includes review-ready finding guidance, links from each report to its audited source revision, per-extension coverage counts, and confirmed report comment IDs.
 
 The provider-backed job can start only after the scope job succeeds and forwards a verified nonempty plan. If the preview contradicts the event or configured policy, inspect the scope verification step's error before retrying; do not bypass the check. The audit action still verifies the actual source and current PR snapshot and enforces source-byte limits during the audit. The independent post-audit coverage gate remains required to reconcile the resulting coverage. No extra API request or provider credential is needed for the pre-audit verification.
 
