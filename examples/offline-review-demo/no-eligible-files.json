@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "outcome": "no_eligible_files",
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pullRequestUrl": "https://github.example.invalid/example/contracts/pull/42",
+  "changedFiles": 4,
+  "eligibleFiles": 0,
+  "skippedFiles": 4,
+  "reportedFiles": 0,
+  "skippedByReason": { "removed": 1, "unsupported": 2, "excluded": 1 },
+  "byExtension": {},
+  "limits": {
+    "maxAuditFiles": 25,
+    "maxSourceBytes": 65536,
+    "maxTotalSourceBytes": 262144,
+    "requireEligibleFiles": false
+  },
+  "providerUsage": null,
+  "reportCommentIds": []
+}

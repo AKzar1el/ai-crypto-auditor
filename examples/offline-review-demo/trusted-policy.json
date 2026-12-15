@@ -1,0 +1,6 @@
+{
+  "maxAuditFiles": 25,
+  "maxSourceBytes": 65536,
+  "maxTotalSourceBytes": 262144,
+  "requireEligibleFiles": false
+}
