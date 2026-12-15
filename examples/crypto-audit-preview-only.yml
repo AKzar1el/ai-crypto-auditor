@@ -117,5 +117,26 @@ jobs:
           };
           try { require('node:fs').appendFileSync(env.GITHUB_OUTPUT, 'plan=' + JSON.stringify(verified) + '\n', 'utf8'); }
           catch { fail('Unable to publish verified scope plan.'); }
+          // Bound the raw source charged to provider attempts, not the serialized request payload.
+          const perFileCeiling = maxSourceBytes === null ? null : BigInt(maxSourceBytes) * BigInt(plan.eligibleFiles);
+          const totalCeiling = maxTotalSourceBytes === null ? null : BigInt(maxTotalSourceBytes);
+          const ceiling = plan.eligibleFiles === 0 ? 0n
+            : perFileCeiling === null ? totalCeiling
+            : totalCeiling === null || perFileCeiling < totalCeiling ? perFileCeiling : totalCeiling;
+          const byteLabel = ceiling === null ? 'Not bounded by configured byte limits' : String(ceiling);
+          if (env.GITHUB_STEP_SUMMARY) {
+            const lines = [
+              '## Verified scope: planned disclosure ceiling', '',
+              '| Measure | Upper bound for one audit of this plan |', '| --- | ---: |',
+              '| Provider audit attempts | ' + plan.eligibleFiles + ' |',
+              '| Raw source bytes | ' + byteLabel + ' |', '',
+              'These are configured upper bounds, not actual usage. Source sizes have not been verified; the byte bound excludes request metadata and encoding overhead. This is not a token or cost estimate, and reruns may incur additional usage. No provider was contacted. This is not audit coverage.', '',
+              plan.eligibleFiles === 0
+                ? 'No eligible files: review path filters if an audit was expected.'
+                : 'Review the scope and these limits before enabling provider access; configure a source-byte limit if neither limit is set.', '',
+            ];
+            try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
+            catch { console.warn('Unable to write the verified disclosure ceiling summary.'); }
+          }
           console.log('Scope plan matches the event, counts and configured limits. No audit coverage or source sizes verified.');
           AUDIT_SCOPE_JS

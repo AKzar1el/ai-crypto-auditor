@@ -51,7 +51,9 @@ function runScope(rawPlan, overrides = {}) {
   assert.ok(script, 'The shared scope job must validate the plan before allowing an audit');
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-scope-'));
   const output = join(root, 'output');
+  const summary = join(root, 'summary');
   writeFileSync(output, '', { flag: 'wx' });
+  writeFileSync(summary, '', { flag: 'wx' });
   try {
     const result = spawnSync(process.execPath, ['-'], {
       input: script.replace(/^ {10}/gm, ''),
@@ -60,15 +62,16 @@ function runScope(rawPlan, overrides = {}) {
         EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha, AUDIT_PLAN: rawPlan,
         AUDIT_MAX_FILES: '25', AUDIT_MAX_SOURCE_BYTES: '65536',
         AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144', AUDIT_REQUIRE_ELIGIBLE_FILES: 'false',
-        GITHUB_OUTPUT: output, ...overrides,
+        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...overrides,
       },
       encoding: 'utf8', timeout: 5000, windowsHide: true,
     });
     assert.ifError(result.error);
     assert.equal(result.signal, null);
-    return { status: result.status, logs: result.stdout + result.stderr, output: readFileSync(output, 'utf8') };
+    return { status: result.status, logs: result.stdout + result.stderr, output: readFileSync(output, 'utf8'), summary: readFileSync(summary, 'utf8') };
   } finally {
     unlinkSync(output);
+    unlinkSync(summary);
     rmdirSync(root);
   }
 }
@@ -81,6 +84,40 @@ test('scope gate forwards only the revision-bound, validated plan fields', () =>
   assert.equal(result.status, 0, result.logs);
   assert.deepEqual(JSON.parse(result.output.trim().slice('plan='.length)), plan);
   assert.doesNotMatch(result.output + result.logs, /do-not-forward/);
+  assert.doesNotMatch(result.summary, /do-not-forward/);
+});
+
+test('verified scope shows the configured disclosure ceiling for one audit', () => {
+  for (const [label, perFile, total, expected] of [
+    ['per-file tighter', 65536, 262144, '65536'],
+    ['total tighter', 65536, 1000, '1000'],
+    ['per-file only', 65536, null, '65536'],
+    ['total only', null, 262144, '262144'],
+    ['neither configured', null, null, 'Not bounded by configured byte limits'],
+  ]) {
+    const result = runScope(JSON.stringify({ ...plan, maxSourceBytes: perFile, maxTotalSourceBytes: total }), {
+      AUDIT_MAX_SOURCE_BYTES: perFile === null ? '' : String(perFile),
+      AUDIT_MAX_TOTAL_SOURCE_BYTES: total === null ? '' : String(total),
+    });
+    assert.equal(result.status, 0, label);
+    assert.ok(result.summary.includes('| Provider audit attempts | 1 |'), label);
+    assert.ok(result.summary.includes(`| Raw source bytes | ${expected} |`), label);
+    assert.match(result.summary, /not actual usage/i, label);
+    assert.match(result.summary, /not audit coverage/i, label);
+  }
+});
+
+test('disclosure ceiling uses exact integer arithmetic for large configured limits', () => {
+  const large = { ...plan, eligibleFiles: 2, skippedFiles: 1,
+    skippedByReason: { removed: 0, unsupported: 1, excluded: 0 },
+    byExtension: { '.sol': { eligibleFiles: 2 } },
+    maxSourceBytes: Number.MAX_SAFE_INTEGER, maxTotalSourceBytes: null };
+  const result = runScope(JSON.stringify(large), {
+    AUDIT_MAX_SOURCE_BYTES: String(large.maxSourceBytes), AUDIT_MAX_TOTAL_SOURCE_BYTES: '',
+  });
+  assert.equal(result.status, 0, result.logs);
+  assert.match(result.summary, /\| Provider audit attempts \| 2 \|/);
+  assert.match(result.summary, /\| Raw source bytes \| 18014398509481982 \|/);
 });
 
 test('scope gate accepts verified empty and unlimited scope only when permitted', () => {
@@ -91,9 +128,12 @@ test('scope gate accepts verified empty and unlimited scope only when permitted'
   const result = runScope(JSON.stringify(empty), unlimited);
   assert.equal(result.status, 0, result.logs);
   assert.deepEqual(JSON.parse(result.output.trim().slice('plan='.length)), empty);
+  assert.match(result.summary, /\| Provider audit attempts \| 0 \|/);
+  assert.match(result.summary, /\| Raw source bytes \| 0 \|/);
   const required = runScope(JSON.stringify({ ...empty, requireEligibleFiles: true }), { ...unlimited, AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' });
   assert.notEqual(required.status, 0);
   assert.equal(required.output, '');
+  assert.equal(required.summary, '');
 });
 
 test('scope gate fails closed before audit when revision, policy or counts contradict the plan', () => {
@@ -115,6 +155,7 @@ test('scope gate fails closed before audit when revision, policy or counts contr
     const result = runScope(raw, env);
     assert.notEqual(result.status, 0, label);
     assert.equal(result.output, '', label);
+    assert.equal(result.summary, '', label);
     assert.match(result.logs, /Scope plan verification failed:/, label);
     assert.doesNotMatch(result.logs, /do-not-echo/, label);
   }
