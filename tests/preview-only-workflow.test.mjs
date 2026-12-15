@@ -9,6 +9,34 @@ const readExample = name => readFileSync(new URL('../examples/' + name, import.m
 const preview = readExample('crypto-audit-preview-only.yml');
 const full = readExample('crypto-audit-with-preview.yml');
 
+test('README audit and preview quickstarts use the reviewed pin and bounded example policy', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const auditSnippet = readme.match(/```yaml\n(name: AI Crypto Audit\n[\s\S]*?)\n```/)?.[1];
+  const previewSnippet = readme.match(/```yaml\n(- name: Preview audit scope\n[\s\S]*?)\n```/)?.[1];
+  const pin = preview.match(/uses: AKzar1el\/ai-crypto-auditor@([a-f0-9]{40})\n/)?.[1];
+  assert.ok(auditSnippet && previewSnippet && pin);
+  const policy = {
+    'include-paths': 'AUDIT_INCLUDE_PATHS', 'exclude-paths': 'AUDIT_EXCLUDE_PATHS',
+    'max-audit-files': 'AUDIT_MAX_FILES', 'max-source-bytes': 'AUDIT_MAX_SOURCE_BYTES',
+    'max-total-source-bytes': 'AUDIT_MAX_TOTAL_SOURCE_BYTES',
+    'require-eligible-files': 'AUDIT_REQUIRE_ELIGIBLE_FILES',
+  };
+  for (const snippet of [auditSnippet, previewSnippet]) {
+    assert.ok(snippet.includes(`uses: AKzar1el/ai-crypto-auditor@${pin}\n`));
+    for (const [input, variable] of Object.entries(policy)) {
+      const expected = preview.match(new RegExp(`^  ${variable}: '([^']+)'$`, 'm'))?.[1];
+      assert.ok(expected, variable);
+      assert.ok(snippet.split('\n').some(line => line.trim() === `${input}: '${expected}'`), input);
+    }
+  }
+  assert.match(auditSnippet, /^permissions: \{\}$/m);
+  assert.match(auditSnippet, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]'/);
+  assert.match(auditSnippet, /^    permissions:\n      contents: read\n      pull-requests: write$/m);
+  assert.doesNotMatch(auditSnippet, /pull_request_target|actions\/checkout/);
+  assert.match(previewSnippet, /scope-preview: 'true'/);
+  assert.doesNotMatch(previewSnippet, /secrets\.|api-key:|api-provider:|model:|github-token:/);
+});
+
 test('standalone preview uses exactly the same scope policy and pinned scope job as the guarded audit example', () => {
   const sharedPolicy = workflow => workflow.match(/^env:\n([\s\S]*?)\njobs:/m)?.[1];
   const scopeJob = workflow => workflow.match(/^  scope:\n([\s\S]*?)(?=^  [a-z]+:\n|$(?![\s\S]))/m)?.[1].trimEnd();

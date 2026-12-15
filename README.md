@@ -171,7 +171,7 @@ Keep the existing scope filters, limits, workflow conditions and immutable actio
 The action sends eligible changed source files to the configured external AI provider. Only enable it for repositories where that disclosure is authorized, and review the provider's data handling policies before sending confidential code.
 
 ### 2. Configure Workflow
-Create a workflow file in your repository at `.github/workflows/crypto-audit.yml`:
+For new installations, start with the provider-free preview below and review the scope before enabling an external provider. If you only need a single audit job, create `.github/workflows/crypto-audit.yml` using this bounded example. Replace the example include/exclude patterns with your authorized source paths and review the limits before enabling the workflow:
 
 ```yaml
 name: AI Crypto Audit
@@ -183,6 +183,8 @@ concurrency:
   group: ai-crypto-audit-${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   audit:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
@@ -193,16 +195,22 @@ jobs:
     steps:
       - name: Run AI Audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@main
+        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
         with:
           api-provider: gemini
           api-key: ${{ secrets.GEMINI_API_KEY }}
           model: ${{ vars.GEMINI_MODEL }}
+          include-paths: 'contracts/approved/*,scripts/trading/*'
+          exclude-paths: 'Generated.sol'
+          max-audit-files: '25'
+          max-source-bytes: '65536'
+          max-total-source-bytes: '262144'
+          require-eligible-files: 'false'
 ```
 
 The action retrieves revision-pinned source through the GitHub API, so no checkout step is needed. The example skips fork and Dependabot pull requests because their default token and secret access are restricted. A skipped job is not an audit. Do not switch to `pull_request_target` merely to make secrets available; review [GitHub's security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) first.
 
-For production workflows, replace `@main` with a reviewed full commit SHA to pin the action to an immutable revision. Use `include-paths` to restrict disclosure to approved source paths, and consider configuring `max-audit-files`, `max-source-bytes`, and `max-total-source-bytes` to bound source disclosure and the number of audit requests.
+The example uses the same immutable action revision and illustrative scope limits as the guarded workflow below. Review future action revisions before changing the full commit SHA; keep disclosure restricted to approved paths and bounded by explicit file and byte limits. This basic workflow does not independently verify coverage or enforce an explicitly configured model: use the guarded three-job example for required audit coverage and model configuration checks. Zero eligible files can succeed without an audit; do not treat a successful single-job run as a security verdict.
 
 ### Preview your audit scope without an LLM key
 
@@ -213,13 +221,15 @@ Before enabling an audit, run this step on a pull request with `contents: read` 
 ```yaml
 - name: Preview audit scope
   id: scope
-  uses: AKzar1el/ai-crypto-auditor@main
+  uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
   with:
     scope-preview: 'true'
     include-paths: 'contracts/approved/*,scripts/trading/*'
     exclude-paths: 'Generated.sol'
     max-audit-files: '25'
-    require-eligible-files: 'true'
+    max-source-bytes: '65536'
+    max-total-source-bytes: '262144'
+    require-eligible-files: 'false'
 ```
 
 The preview validates the current PR head/base and complete changed-file listing, applies the same path filters and eligibility/file-count policies as a real audit, and displays the aggregate results in the job summary. It uses GitHub's changed-file listing (which can include diff metadata), but never retrieves full source blobs, reads provider inputs, contacts an AI provider, or posts PR comments. The summary and JSON contain no filenames or source content.
