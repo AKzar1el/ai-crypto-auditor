@@ -1,0 +1,20 @@
+{
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "changedFiles": 3,
+  "eligibleFiles": 1,
+  "skippedFiles": 2,
+  "skippedByReason": {
+    "removed": 0,
+    "unsupported": 1,
+    "excluded": 1
+  },
+  "byExtension": {
+    ".sol": { "eligibleFiles": 1 }
+  },
+  "maxAuditFiles": 25,
+  "maxSourceBytes": 65536,
+  "maxTotalSourceBytes": 262144,
+  "requireEligibleFiles": false,
+  "scopeAccepted": true
+}

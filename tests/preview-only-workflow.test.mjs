@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const readExample = name => readFileSync(new URL('../examples/' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -120,6 +121,102 @@ test('scope gate forwards only the revision-bound, validated plan fields', () =>
   assert.ok(copied, 'Reviewers can copy the same sanitized plan from the summary');
   assert.deepEqual(JSON.parse(copied), plan);
   assert.match(result.summary, /not approval to disclose source/i);
+});
+
+const offlineVerifier = new URL('../examples/verify-coverage-record.mjs', import.meta.url);
+const offlineDemo = new URL('../examples/offline-review-demo/', import.meta.url);
+const trustedPolicy = { maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false };
+const contextUrl = 'https://github.example.invalid/example/contracts/pull/42';
+
+function runOfflineScope(record, policy = trustedPolicy, extra = []) {
+  const result = spawnSync(process.execPath, [
+    fileURLToPath(offlineVerifier), contextUrl, headSha, baseSha,
+    '--expected-limits', JSON.stringify(policy), '--scope-plan', ...extra,
+  ], { input: JSON.stringify(record), encoding: 'utf8', timeout: 5000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  return result;
+}
+
+test('offline scope review consumes the actual sanitized scope gate output without authorizing disclosure', () => {
+  const gate = runScope(JSON.stringify(plan));
+  assert.equal(gate.status, 0, gate.logs);
+  const copied = JSON.parse(gate.summary.match(/```json\n([\s\S]*?)\n```/)?.[1]);
+  assert.deepEqual(JSON.parse(readFileSync(new URL('scope-plan.json', offlineDemo), 'utf8')), copied);
+  assert.deepEqual(JSON.parse(readFileSync(new URL('trusted-policy.json', offlineDemo), 'utf8')), trustedPolicy);
+  const result = runOfflineScope({ ...copied, unexpected: 'do-not-echo' });
+  assert.equal(result.status, 0, result.stderr);
+  const review = JSON.parse(result.stdout);
+  assert.equal(review.outcome, 'scope_plan_matches');
+  assert.equal(review.maxProviderAttempts, 1);
+  assert.equal(review.maxRawSourceBytes, '65536');
+  assert.equal(review.trustedLimitsMatched, true);
+  assert.equal(review.revisionsMatched, true);
+  assert.deepEqual(review.byExtension, copied.byExtension);
+  for (const key of ['pullRequestUrlVerified', 'authenticityVerified', 'pathFiltersVerified',
+    'sourceSizesVerified', 'auditCoverageVerified', 'providerAccessAuthorized']) assert.equal(review[key], false, key);
+  assert.doesNotMatch(result.stdout + result.stderr, /do-not-echo/);
+  const demo = spawnSync(process.execPath, [
+    fileURLToPath(offlineVerifier), contextUrl, headSha, baseSha,
+    '--evidence-file', fileURLToPath(new URL('scope-plan.json', offlineDemo)),
+    '--expected-limits-file', fileURLToPath(new URL('trusted-policy.json', offlineDemo)), '--scope-plan',
+  ], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+  assert.ifError(demo.error);
+  assert.equal(demo.status, 0, demo.stderr);
+  assert.deepEqual(JSON.parse(demo.stdout), review);
+});
+
+test('offline scope review rejects mismatched policy, identity, counts and policy contradictions', () => {
+  for (const [label, invalid, policy] of [
+    ['stale head', { ...plan, headSha: baseSha }, trustedPolicy],
+    ['stale base', { ...plan, baseSha: headSha }, trustedPolicy],
+    ['changed count', { ...plan, changedFiles: 4 }, trustedPolicy],
+    ['skip count', { ...plan, skippedByReason: { ...plan.skippedByReason, removed: 1 } }, trustedPolicy],
+    ['unknown extension', { ...plan, byExtension: { '.txt': { eligibleFiles: 1 } } }, trustedPolicy],
+    ['policy mismatch', { ...plan, maxSourceBytes: null }, trustedPolicy],
+    ['rejected', { ...plan, scopeAccepted: false }, trustedPolicy],
+    ['over file cap', { ...plan, maxAuditFiles: 1, eligibleFiles: 2, skippedFiles: 1,
+      skippedByReason: { removed: 0, unsupported: 1, excluded: 0 }, byExtension: { '.sol': { eligibleFiles: 2 } } },
+      { ...trustedPolicy, maxAuditFiles: 1 }],
+    ['required empty', { ...plan, eligibleFiles: 0, skippedFiles: 3, byExtension: {},
+      skippedByReason: { removed: 1, unsupported: 1, excluded: 1 }, requireEligibleFiles: true },
+      { ...trustedPolicy, requireEligibleFiles: true }],
+  ]) {
+    const result = runOfflineScope({ ...invalid, unexpected: 'do-not-echo' }, policy);
+    assert.notEqual(result.status, 0, label);
+    assert.equal(result.stdout, '', label);
+    assert.doesNotMatch(result.stderr, /do-not-echo/, label);
+  }
+  const incompatible = runOfflineScope(plan, trustedPolicy, ['--review-queue-json']);
+  assert.notEqual(incompatible.status, 0);
+  assert.equal(incompatible.stdout, '');
+  const untrusted = spawnSync(process.execPath, [fileURLToPath(offlineVerifier), contextUrl, headSha, baseSha, '--scope-plan'],
+    { input: JSON.stringify(plan), encoding: 'utf8', timeout: 5000, windowsHide: true });
+  assert.ifError(untrusted.error);
+  assert.notEqual(untrusted.status, 0);
+  assert.equal(untrusted.stdout, '');
+});
+
+test('offline scope review handles empty, unlimited, and exact large byte ceilings', () => {
+  const empty = { ...plan, eligibleFiles: 0, skippedFiles: 3, byExtension: {},
+    skippedByReason: { removed: 1, unsupported: 1, excluded: 1 } };
+  const zero = runOfflineScope(empty);
+  assert.equal(zero.status, 0, zero.stderr);
+  assert.equal(JSON.parse(zero.stdout).outcome, 'no_eligible_files');
+  assert.equal(JSON.parse(zero.stdout).maxProviderAttempts, 0);
+  assert.equal(JSON.parse(zero.stdout).maxRawSourceBytes, '0');
+  const large = { ...plan, eligibleFiles: 2, skippedFiles: 1,
+    skippedByReason: { removed: 0, unsupported: 1, excluded: 0 },
+    byExtension: { '.sol': { eligibleFiles: 2 } } };
+  for (const [perFile, total, expected] of [
+    [Number.MAX_SAFE_INTEGER, null, '18014398509481982'],
+    [65536, 1000, '1000'], [null, 1000, '1000'], [null, null, null],
+  ]) {
+    const policy = { ...trustedPolicy, maxSourceBytes: perFile, maxTotalSourceBytes: total };
+    const result = runOfflineScope({ ...large, ...policy }, policy);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).maxRawSourceBytes, expected);
+  }
 });
 
 test('verified scope shows the configured disclosure ceiling for one audit', () => {
