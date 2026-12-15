@@ -115,6 +115,11 @@ test('scope gate forwards only the revision-bound, validated plan fields', () =>
   assert.deepEqual(JSON.parse(result.output.trim().slice('plan='.length)), plan);
   assert.doesNotMatch(result.output + result.logs, /do-not-forward/);
   assert.doesNotMatch(result.summary, /do-not-forward/);
+  assert.match(result.summary, /Copy verified scope plan JSON/);
+  const copied = result.summary.match(/```json\n([\s\S]*?)\n```/)?.[1];
+  assert.ok(copied, 'Reviewers can copy the same sanitized plan from the summary');
+  assert.deepEqual(JSON.parse(copied), plan);
+  assert.match(result.summary, /not approval to disclose source/i);
 });
 
 test('verified scope shows the configured disclosure ceiling for one audit', () => {
@@ -160,6 +165,7 @@ test('scope gate accepts verified empty and unlimited scope only when permitted'
   assert.deepEqual(JSON.parse(result.output.trim().slice('plan='.length)), empty);
   assert.match(result.summary, /\| Provider audit attempts \| 0 \|/);
   assert.match(result.summary, /\| Raw source bytes \| 0 \|/);
+  assert.deepEqual(JSON.parse(result.summary.match(/```json\n([\s\S]*?)\n```/)?.[1]), empty);
   const required = runScope(JSON.stringify({ ...empty, requireEligibleFiles: true }), { ...unlimited, AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' });
   assert.notEqual(required.status, 0);
   assert.equal(required.output, '');
@@ -208,6 +214,7 @@ test('scope gate explains reconciled policy rejections without publishing an acc
     assert.notEqual(result.status, 0, label);
     assert.equal(result.output, '', label);
     assert.match(result.summary, /Reconciled rejected scope/, label);
+    assert.doesNotMatch(result.summary, /Copy verified scope plan JSON|```json/, label);
     assert.match(result.summary, guidance, label);
     assert.match(result.summary, /No audit coverage/, label);
     assert.doesNotMatch(result.summary + result.logs, /do-not-echo/, label);
