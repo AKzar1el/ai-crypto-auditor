@@ -756,6 +756,10 @@ test('failed audit gate reconciles partial diagnostics without certifying covera
   assert.match(result.summary, /\| Failed at provider response \| 1 \|/);
   assert.match(result.summary, /\| Failed at report publication \| 1 \|/);
   assert.match(result.summary, /\| Provider requests attempted \| 3 \|/);
+  assert.match(result.summary, /\| Cumulative source-byte limit \| 262144 \|/);
+  assert.match(result.summary, /\| Remaining source-byte budget \| 261944 \|/);
+  assert.match(result.summary, /\| \.sol \| 2 \| 1 \| 1 \|/);
+  assert.match(result.summary, /\| \.py \| 2 \| 0 \| 2 \|/);
   assert.match(result.summary, /inspect existing PR comments/i);
   assert.doesNotMatch(result.summary + result.output, /PRIVATE_DIAGNOSTIC_MARKER|Verified audit review handoff|#issuecomment-/);
 
@@ -771,7 +775,7 @@ test('failed audit gate reconciles partial diagnostics without certifying covera
     const rejected = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify(invalid) });
     assert.equal(rejected.status, 1, rejected.output);
     assert.equal(rejected.rawOutputs, '');
-    assert.doesNotMatch(rejected.summary + rejected.output, /Reconciled partial diagnostics|PRIVATE_DIAGNOSTIC_MARKER/);
+    assert.doesNotMatch(rejected.summary + rejected.output, /Reconciled partial diagnostics|Partial coverage by extension|Remaining source-byte budget|PRIVATE_DIAGNOSTIC_MARKER/);
   }
   for (const status of ['cancelled', 'skipped', 'success']) {
     const rejected = runGate({ ...overrides, AUDIT_RESULT: status, AUDIT_COVERAGE: JSON.stringify(partialCoverage) });
@@ -797,6 +801,9 @@ test('partial diagnostics distinguish pre-provider failures from attempted discl
   assert.equal(result.rawOutputs, '');
   assert.match(result.summary, /Reconciled partial diagnostics/);
   assert.match(result.summary, /\| Provider requests attempted \| 0 \|/);
+  assert.match(result.summary, /\| Cumulative source-byte limit \| Not configured \|/);
+  assert.match(result.summary, /\| Remaining source-byte budget \| Not configured \|/);
+  assert.match(result.summary, /\| \.sol \| 1 \| 0 \| 1 \|/);
   assert.doesNotMatch(result.summary, /- Provider:|- Publication:/);
   const invalid = runGate({ ...overrides, AUDIT_COVERAGE: JSON.stringify({ ...failed, providerUsage: { ...failed.providerUsage, sourceBytesAttempted: 1 } }) });
   assert.equal(invalid.status, 1, invalid.output);
