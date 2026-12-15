@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "outcome": "reports_confirmed",
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pullRequestUrl": "https://github.example.invalid/example/contracts/pull/42",
+  "changedFiles": 4,
+  "eligibleFiles": 1,
+  "skippedFiles": 3,
+  "reportedFiles": 1,
+  "skippedByReason": { "removed": 1, "unsupported": 1, "excluded": 1 },
+  "byExtension": { ".sol": { "eligibleFiles": 1, "reportedFiles": 1 } },
+  "limits": {
+    "maxAuditFiles": 25,
+    "maxSourceBytes": 65536,
+    "maxTotalSourceBytes": 262144,
+    "requireEligibleFiles": false
+  },
+  "providerUsage": {
+    "requestsAttempted": 1,
+    "sourceBytesAttempted": 100,
+    "sourceByteLimit": 262144,
+    "remainingSourceBytes": 262044
+  },
+  "reportCommentIds": [123]
+}

@@ -259,6 +259,38 @@ test('offline record verifier consumes actual gate records for reports and empty
   assert.equal(verifyRecord(JSON.stringify(enterprise.evidence), 'https://github.example.invalid/example/contracts/pull/42').status, 0);
 });
 
+test('copy-ready offline review demo matches the guarded gate and verifies both outcomes', () => {
+  const demo = new URL('../examples/offline-review-demo/', import.meta.url);
+  const policyFile = fileURLToPath(new URL('trusted-policy.json', demo));
+  const url = 'https://github.example.invalid/example/contracts/pull/42';
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes(`node examples/verify-coverage-record.mjs ${url} ${headSha} ${baseSha} --evidence-file examples/offline-review-demo/confirmed-reports.json --expected-limits-file examples/offline-review-demo/trusted-policy.json --review-queue-json`));
+  const scenarios = [
+    ['confirmed-reports.json', 'reports_confirmed', {}, [{ commentId: 123, url: url + '#issuecomment-123' }]],
+    ['no-eligible-files.json', 'no_eligible_files', { AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }, []],
+  ];
+  for (const [file, outcome, overrides, reports] of scenarios) {
+    const evidenceFile = fileURLToPath(new URL(file, demo));
+    const evidence = JSON.parse(readFileSync(evidenceFile, 'utf8'));
+    const result = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid', ...overrides });
+    assert.equal(result.status, 0, result.output);
+    assert.deepEqual(evidence, result.evidence);
+    const args = ['--evidence-file', evidenceFile, '--expected-limits-file', policyFile, '--review-queue-json'];
+    const verified = verifyRecord('', url, headSha, baseSha, args);
+    assert.equal(verified.status, 0, verified.stderr);
+    const queue = JSON.parse(verified.stdout);
+    assert.deepEqual(queue, {
+      schemaVersion: 1, outcome, pullRequestUrl: url, headSha, baseSha,
+      reportedFiles: reports.length, trustedLimitsMatched: true, authenticityVerified: false,
+      vulnerabilityStatus: 'not_assessed', reports,
+    });
+    const rejected = verifyRecord('', url, 'c'.repeat(40), baseSha, args);
+    assert.notEqual(rejected.status, 0);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /does not match the trusted PR and revisions/);
+  }
+});
+
 test('review summary supplies the exact verified JSON for offline review without another job', () => {
   const policy = JSON.stringify({ maxAuditFiles: 25, maxSourceBytes: 65536, maxTotalSourceBytes: 262144, requireEligibleFiles: false });
   for (const result of [runGate(), runGate({ AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' }),
