@@ -447,7 +447,16 @@ jobs:
               `| Failed at provider response | ${stages.provider} |`,
               `| Failed at report publication | ${stages.publication} |`,
               `| Provider requests attempted | ${coverage.providerUsage.requestsAttempted} |`,
-              `| Source bytes attempted | ${coverage.providerUsage.sourceBytesAttempted} |`, ''];
+              `| Source bytes attempted | ${coverage.providerUsage.sourceBytesAttempted} |`,
+              `| Cumulative source-byte limit | ${coverage.providerUsage.sourceByteLimit ?? 'Not configured'} |`,
+              `| Remaining source-byte budget | ${coverage.providerUsage.remainingSourceBytes ?? 'Not configured'} |`, '',
+              '### Partial coverage by extension', '',
+              '| Extension | Eligible | Confirmed reports | Failed |', '| --- | ---: | ---: | ---: |',
+              ...entries.map(([extension, planned]) => {
+                const audited = coverage.byExtension[extension];
+                return `| ${extension} | ${planned.eligibleFiles} | ${audited.reportedFiles} | ${audited.failedFiles} |`;
+              }), '',
+              'Use these counts to prioritize investigation; they do not identify individual files or establish complete coverage.', ''];
             if (stages.preProvider) lines.push('- Before provider: inspect source retrieval, blob identity and configured source limits in the audit job.');
             if (stages.provider) lines.push('- Provider: inspect provider configuration and sanitized response errors before considering another request.');
             if (stages.publication) lines.push('- Publication: inspect existing PR comments and publication errors before retrying; an ambiguous write may already have created a comment.');
