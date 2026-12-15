@@ -14,7 +14,7 @@ const extensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'])
 const numericLimits = ['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'];
 const policyFields = [...numericLimits, 'requireEligibleFiles'];
 
-const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json | --review-queue-markdown | --scope-plan] (otherwise read evidence from stdin)';
+const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--compare-scope-file PATH] [--review-queue-json | --review-queue-markdown | --scope-plan] (otherwise read evidence from stdin)';
 
 function parseOptions(args) {
   const [expectedUrl, expectedHead, expectedBase, ...flags] = args;
@@ -31,6 +31,7 @@ function parseOptions(args) {
     }
     const key = flag === '--evidence-file' ? 'evidenceFile'
       : flag === '--expected-limits-file' ? 'limitsFile'
+        : flag === '--compare-scope-file' ? 'compareScopeFile'
         : flag === '--expected-limits' ? 'rawLimits' : null;
     if (!key || Object.hasOwn(options, key)) fail(usage);
     const value = flags[++i];
@@ -38,7 +39,8 @@ function parseOptions(args) {
     options[key] = value;
   }
   const hasInline = Object.hasOwn(options, 'rawLimits');
-  if ((hasInline && options.limitsFile) || ((options.queueJson || options.queueMarkdown || options.scopePlan) && !hasInline && !options.limitsFile)) fail(usage);
+  if ((hasInline && options.limitsFile) || (options.scopePlan && options.compareScopeFile)
+      || ((options.queueJson || options.queueMarkdown || options.scopePlan || options.compareScopeFile) && !hasInline && !options.limitsFile)) fail(usage);
   return options;
 }
 
@@ -146,7 +148,7 @@ function verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits)
   return `${record.reportedFiles} confirmed report(s); review the findings.`;
 }
 
-function renderChecklist(record, url, head, base) {
+function renderChecklist(record, url, head, base, scopeMatched = false) {
   // Only render independently checked identity and validated aggregate fields.
   const lines = [
     '# Offline audit review checklist', '',
@@ -155,6 +157,7 @@ function renderChecklist(record, url, head, base) {
     'Recorded limits match the supplied trusted limits; authenticity and comment existence not verified.',
     'This is not a security pass or proof of human review. Keep the trusted originating workflow run separately.', '',
   ];
+  if (scopeMatched) lines.push('Saved scope counts, skip reasons and extension counts match this coverage record; scope provenance is not verified.', '');
   if (record.eligibleFiles === 0) {
     lines.push('No eligible files; no audit performed. Review the intended scope if source was expected.');
   } else {
@@ -207,7 +210,7 @@ function reviewScope(plan, expectedUrl, expectedHead, expectedBase, policy) {
 
 let scopeMode = false;
 try {
-  const { expectedUrl, expectedHead, expectedBase, queueJson, queueMarkdown, scopePlan, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
+  const { expectedUrl, expectedHead, expectedBase, queueJson, queueMarkdown, scopePlan, rawLimits, limitsFile, evidenceFile, compareScopeFile } = parseOptions(process.argv.slice(2));
   scopeMode = scopePlan;
   const expectedLimits = limitsFile
     ? parseExpectedLimits(await readLocalFile(limitsFile, 4096, 'Invalid trusted limits.'))
@@ -223,6 +226,18 @@ try {
     console.log(JSON.stringify(reviewScope(record, expectedUrl, expectedHead, expectedBase, expectedLimits)));
   } else {
     const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
+    if (compareScopeFile) {
+      let savedPlan;
+      try { savedPlan = JSON.parse(await readLocalFile(compareScopeFile, 262144, 'Unable to read valid saved scope plan.')); }
+      catch { fail('Unable to read valid saved scope plan.'); }
+      const scope = reviewScope(savedPlan, expectedUrl, expectedHead, expectedBase, expectedLimits);
+      if (!['changedFiles', 'eligibleFiles', 'skippedFiles'].every(key => scope[key] === record[key])
+          || !['removed', 'unsupported', 'excluded'].every(key => scope.skippedByReason[key] === record.skippedByReason[key])
+          || Object.keys(scope.byExtension).length !== Object.keys(record.byExtension).length
+          || !Object.entries(scope.byExtension).every(([key, counts]) => record.byExtension[key]?.eligibleFiles === counts.eligibleFiles)) {
+        fail('Saved scope plan and coverage record disagree on audit scope.');
+      }
+    }
     const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
     if (queueJson) {
       // Project only verified identifiers, not arbitrary fields from the record.
@@ -230,12 +245,14 @@ try {
         schemaVersion: 1, outcome: record.outcome, pullRequestUrl: expectedUrl,
         headSha: expectedHead, baseSha: expectedBase, reportedFiles: record.reportedFiles,
         trustedLimitsMatched: true, authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
+        ...(compareScopeFile ? { scopePlanMatched: true, scopeProvenanceVerified: false } : {}),
         reports: record.reportCommentIds.map(commentId => ({ commentId, url: expectedUrl + '#issuecomment-' + commentId })),
       }));
     } else if (queueMarkdown) {
-      console.log(renderChecklist(record, expectedUrl, expectedHead, expectedBase));
+      console.log(renderChecklist(record, expectedUrl, expectedHead, expectedBase, Boolean(compareScopeFile)));
     } else {
-      console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
+      const scopeResult = compareScopeFile ? ' Saved scope counts match coverage; scope provenance is not verified.' : '';
+      console.log(result + policyResult + scopeResult + ' Record checks are not a security pass or proof of authenticity.');
     }
   }
 } catch (error) {

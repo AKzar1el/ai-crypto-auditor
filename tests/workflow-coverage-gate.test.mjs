@@ -259,6 +259,72 @@ test('offline record verifier consumes actual gate records for reports and empty
   assert.equal(verifyRecord(JSON.stringify(enterprise.evidence), 'https://github.example.invalid/example/contracts/pull/42').status, 0);
 });
 
+test('offline review compares independent saved scope against actual coverage before emitting a queue', () => {
+  const demo = new URL('../examples/offline-review-demo/', import.meta.url);
+  const fixture = JSON.parse(readFileSync(new URL('coverage-scope-plan.json', demo), 'utf8'));
+  assert.deepEqual(fixture, plan);
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'crypto-audit-scope-compare-'));
+  const scopeFile = join(root, 'saved scope.json');
+  const policyFile = fileURLToPath(new URL('trusted-policy.json', demo));
+  const compare = ['--compare-scope-file', scopeFile, '--expected-limits-file', policyFile];
+  const url = 'https://github.com/example/contracts/pull/42';
+  const confirmed = runGate();
+  const empty = runGate({ AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(confirmed.status, 0, confirmed.output);
+  assert.equal(empty.status, 0, empty.output);
+  writeFileSync(scopeFile, JSON.stringify(plan), { flag: 'wx' });
+  try {
+    for (const [saved, evidence] of [[plan, confirmed.evidence], [emptyPlan, empty.evidence]]) {
+      writeFileSync(scopeFile, JSON.stringify(saved));
+      const raw = JSON.stringify(evidence);
+      const queue = verifyRecord(raw, url, headSha, baseSha, [...compare, '--review-queue-json']);
+      assert.equal(queue.status, 0, queue.stderr);
+      const parsed = JSON.parse(queue.stdout);
+      assert.equal(parsed.scopePlanMatched, true);
+      assert.equal(parsed.scopeProvenanceVerified, false);
+      assert.equal(parsed.reports.length, evidence.reportedFiles);
+      const checklist = verifyRecord(raw, url, headSha, baseSha, [...compare, '--review-queue-markdown']);
+      assert.equal(checklist.status, 0, checklist.stderr);
+      assert.match(checklist.stdout, /scope provenance is not verified/);
+      const plain = verifyRecord(raw, url, headSha, baseSha, compare);
+      assert.equal(plain.status, 0, plain.stderr);
+      assert.match(plain.stdout, /Saved scope counts match coverage/);
+    }
+    const raw = JSON.stringify(confirmed.evidence);
+    const disagreements = [
+      { ...plan, changedFiles: 3, skippedFiles: 2, skippedByReason: { removed: 0, unsupported: 1, excluded: 1 } },
+      { ...plan, skippedByReason: { removed: 0, unsupported: 2, excluded: 1 } },
+      { ...plan, byExtension: { '.rs': { eligibleFiles: 1 } } },
+      { ...plan, maxAuditFiles: 26 },
+      { ...plan, scopeAccepted: false },
+      { ...plan, headSha: 'c'.repeat(40) },
+      emptyPlan,
+    ];
+    for (const saved of disagreements) {
+      writeFileSync(scopeFile, JSON.stringify({ ...saved, ignored: 'DO_NOT_ECHO_PRIVATE_VALUE' }));
+      for (const mode of ['--review-queue-json', '--review-queue-markdown']) {
+        const rejected = verifyRecord(raw, url, headSha, baseSha, [...compare, mode]);
+        assert.equal(rejected.status, 1, rejected.stderr);
+        assert.equal(rejected.stdout, '');
+        assert.doesNotMatch(rejected.stderr, /DO_NOT_ECHO_PRIVATE_VALUE/);
+      }
+    }
+    writeFileSync(scopeFile, '{DO_NOT_ECHO_PRIVATE_VALUE');
+    const malformed = verifyRecord(raw, url, headSha, baseSha, compare);
+    assert.equal(malformed.status, 1);
+    assert.equal(malformed.stdout, '');
+    assert.doesNotMatch(malformed.stderr, /DO_NOT_ECHO_PRIVATE_VALUE/);
+    for (const flags of [['--compare-scope-file', scopeFile], [...compare, '--scope-plan'], [...compare, '--compare-scope-file', scopeFile]]) {
+      const rejected = verifyRecord(raw, url, headSha, baseSha, flags);
+      assert.equal(rejected.status, 1);
+      assert.equal(rejected.stdout, '');
+    }
+  } finally {
+    unlinkSync(scopeFile);
+    rmdirSync(root);
+  }
+});
+
 test('copy-ready offline review demo matches the guarded gate and verifies both outcomes', () => {
   const demo = new URL('../examples/offline-review-demo/', import.meta.url);
   const policyFile = fileURLToPath(new URL('trusted-policy.json', demo));
