@@ -14,18 +14,19 @@ const extensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'])
 const numericLimits = ['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'];
 const policyFields = [...numericLimits, 'requireEligibleFiles'];
 
-const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json | --review-queue-markdown] (otherwise read evidence from stdin)';
+const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json | --review-queue-markdown | --scope-plan] (otherwise read evidence from stdin)';
 
 function parseOptions(args) {
   const [expectedUrl, expectedHead, expectedBase, ...flags] = args;
   if (!expectedUrl || !expectedHead || !expectedBase) fail(usage);
-  const options = { expectedUrl, expectedHead, expectedBase, queueJson: false, queueMarkdown: false };
+  const options = { expectedUrl, expectedHead, expectedBase, queueJson: false, queueMarkdown: false, scopePlan: false };
   for (let i = 0; i < flags.length; i++) {
     const flag = flags[i];
-    if (flag === '--review-queue-json' || flag === '--review-queue-markdown') {
-      if (options.queueJson || options.queueMarkdown) fail(usage);
+    if (flag === '--review-queue-json' || flag === '--review-queue-markdown' || flag === '--scope-plan') {
+      if (options.queueJson || options.queueMarkdown || options.scopePlan) fail(usage);
       options.queueJson = flag === '--review-queue-json';
       options.queueMarkdown = flag === '--review-queue-markdown';
+      options.scopePlan = flag === '--scope-plan';
       continue;
     }
     const key = flag === '--evidence-file' ? 'evidenceFile'
@@ -37,7 +38,7 @@ function parseOptions(args) {
     options[key] = value;
   }
   const hasInline = Object.hasOwn(options, 'rawLimits');
-  if ((hasInline && options.limitsFile) || ((options.queueJson || options.queueMarkdown) && !hasInline && !options.limitsFile)) fail(usage);
+  if ((hasInline && options.limitsFile) || ((options.queueJson || options.queueMarkdown || options.scopePlan) && !hasInline && !options.limitsFile)) fail(usage);
   return options;
 }
 
@@ -163,8 +164,51 @@ function renderChecklist(record, url, head, base) {
   return lines.join('\n');
 }
 
+function reviewScope(plan, expectedUrl, expectedHead, expectedBase, policy) {
+  if (!validPrUrl(expectedUrl) || !sha(expectedHead) || !sha(expectedBase)) fail('Invalid trusted PR context.');
+  if (!object(plan) || plan.headSha !== expectedHead || plan.baseSha !== expectedBase) {
+    fail('Scope plan does not match the trusted revisions.');
+  }
+  if (!policyFields.every(key => Object.hasOwn(plan, key) && plan[key] === policy[key])) {
+    fail('Scope plan does not match the trusted limits.');
+  }
+  const reasons = ['removed', 'unsupported', 'excluded'];
+  if (!['changedFiles', 'eligibleFiles', 'skippedFiles'].every(key => count(plan[key]))
+      || plan.changedFiles !== plan.eligibleFiles + plan.skippedFiles
+      || !object(plan.skippedByReason) || !reasons.every(key => count(plan.skippedByReason[key]))
+      || reasons.reduce((sum, key) => sum + plan.skippedByReason[key], 0) !== plan.skippedFiles
+      || !object(plan.byExtension)) fail('Inconsistent scope counts.');
+  const entries = Object.entries(plan.byExtension);
+  if (!entries.every(([key, value]) => extensions.has(key) && object(value)
+      && count(value.eligibleFiles) && value.eligibleFiles > 0)
+      || entries.reduce((sum, [, value]) => sum + value.eligibleFiles, 0) !== plan.eligibleFiles) {
+    fail('Inconsistent extension scope counts.');
+  }
+  if (plan.scopeAccepted !== true || (policy.requireEligibleFiles && plan.eligibleFiles === 0)
+      || (policy.maxAuditFiles !== null && plan.eligibleFiles > policy.maxAuditFiles)) {
+    fail('Scope was not accepted under the trusted policy.');
+  }
+  const perFile = policy.maxSourceBytes === null ? null : BigInt(policy.maxSourceBytes) * BigInt(plan.eligibleFiles);
+  const total = policy.maxTotalSourceBytes === null ? null : BigInt(policy.maxTotalSourceBytes);
+  const ceiling = plan.eligibleFiles === 0 ? 0n
+    : perFile === null ? total : total === null || perFile < total ? perFile : total;
+  return {
+    schemaVersion: 1, kind: 'offline_scope_review', outcome: plan.eligibleFiles === 0 ? 'no_eligible_files' : 'scope_plan_matches',
+    contextPullRequestUrl: expectedUrl, headSha: expectedHead, baseSha: expectedBase,
+    changedFiles: plan.changedFiles, eligibleFiles: plan.eligibleFiles, skippedFiles: plan.skippedFiles,
+    skippedByReason: Object.fromEntries(reasons.map(key => [key, plan.skippedByReason[key]])),
+    byExtension: Object.fromEntries(entries.map(([key, value]) => [key, { eligibleFiles: value.eligibleFiles }])),
+    limits: policy, trustedLimitsMatched: true, revisionsMatched: true,
+    maxProviderAttempts: plan.eligibleFiles, maxRawSourceBytes: ceiling === null ? null : String(ceiling),
+    pullRequestUrlVerified: false, authenticityVerified: false, pathFiltersVerified: false,
+    sourceSizesVerified: false, auditCoverageVerified: false, providerAccessAuthorized: false,
+  };
+}
+
+let scopeMode = false;
 try {
-  const { expectedUrl, expectedHead, expectedBase, queueJson, queueMarkdown, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
+  const { expectedUrl, expectedHead, expectedBase, queueJson, queueMarkdown, scopePlan, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
+  scopeMode = scopePlan;
   const expectedLimits = limitsFile
     ? parseExpectedLimits(await readLocalFile(limitsFile, 4096, 'Invalid trusted limits.'))
     : rawLimits !== undefined ? parseExpectedLimits(rawLimits) : undefined;
@@ -175,23 +219,27 @@ try {
   let record;
   try { record = JSON.parse(evidenceText); }
   catch { fail('Malformed evidence JSON.'); }
-  const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
-  const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
-  if (queueJson) {
-    // Project only verified identifiers, not arbitrary fields from the record.
-    console.log(JSON.stringify({
-      schemaVersion: 1, outcome: record.outcome, pullRequestUrl: expectedUrl,
-      headSha: expectedHead, baseSha: expectedBase, reportedFiles: record.reportedFiles,
-      trustedLimitsMatched: true, authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
-      reports: record.reportCommentIds.map(commentId => ({ commentId, url: expectedUrl + '#issuecomment-' + commentId })),
-    }));
-  } else if (queueMarkdown) {
-    console.log(renderChecklist(record, expectedUrl, expectedHead, expectedBase));
+  if (scopePlan) {
+    console.log(JSON.stringify(reviewScope(record, expectedUrl, expectedHead, expectedBase, expectedLimits)));
   } else {
-    console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
+    const result = verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits);
+    const policyResult = expectedLimits ? ' Recorded limits match trusted input.' : ' Recorded limits were not compared with trusted input.';
+    if (queueJson) {
+      // Project only verified identifiers, not arbitrary fields from the record.
+      console.log(JSON.stringify({
+        schemaVersion: 1, outcome: record.outcome, pullRequestUrl: expectedUrl,
+        headSha: expectedHead, baseSha: expectedBase, reportedFiles: record.reportedFiles,
+        trustedLimitsMatched: true, authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
+        reports: record.reportCommentIds.map(commentId => ({ commentId, url: expectedUrl + '#issuecomment-' + commentId })),
+      }));
+    } else if (queueMarkdown) {
+      console.log(renderChecklist(record, expectedUrl, expectedHead, expectedBase));
+    } else {
+      console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
+    }
   }
 } catch (error) {
   // Never emit raw record content, parse errors, credentials or provider text.
-  console.error('Coverage record rejected: ' + (error instanceof RejectedRecord ? error.message : 'Unable to verify record.'));
+  console.error((scopeMode ? 'Scope plan rejected: ' : 'Coverage record rejected: ') + (error instanceof RejectedRecord ? error.message : 'Unable to verify record.'));
   process.exitCode = 1;
 }
