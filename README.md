@@ -293,6 +293,8 @@ node verify-coverage-record.mjs $env:EXPECTED_PR_URL $env:EXPECTED_HEAD $env:EXP
 
 The file options can also be used independently and work with paths containing spaces. The policy file must come from trusted configuration, not the evidence being verified; the two policy options cannot be combined. Evidence files are limited to 256 KiB and policy files to 4 KiB, must be readable regular files, and must contain valid UTF-8 JSON. Without `--evidence-file`, the verifier still reads stdin. No data leaves the machine.
 
+For human review, replace `--review-queue-json` in the same command with `--review-queue-markdown`. On success, stdout contains a copy-ready Markdown checklist identifying the independently matched PR and revisions, reconciled coverage counts, and one unchecked item per confirmed report in publication order. Review each report's evidence, impact, fix and regression test before checking it off. A zero-eligible record explicitly says no audit was performed and has no report checklist items. The two queue modes are mutually exclusive, both require independently trusted limits, and neither emits a queue on rejection. The checklist contains no source, provider text or arbitrary evidence fields; it does not verify comment existence, record authenticity, human review or vulnerability status. Keep the originating workflow run separately.
+
 #### Try the offline review queue before enabling a provider
 
 From the repository root, with Node 20 or later, try the verifier against the [synthetic confirmed-report record](examples/offline-review-demo/confirmed-reports.json) and [separate example policy](examples/offline-review-demo/trusted-policy.json). This command works in PowerShell and POSIX shells without JSON quoting or redirection:
