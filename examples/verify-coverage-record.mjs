@@ -14,16 +14,18 @@ const extensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py'])
 const numericLimits = ['maxAuditFiles', 'maxSourceBytes', 'maxTotalSourceBytes'];
 const policyFields = [...numericLimits, 'requireEligibleFiles'];
 
-const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json] (otherwise read evidence from stdin)';
+const usage = 'Usage: node verify-coverage-record.mjs PR_URL HEAD_SHA BASE_SHA [--evidence-file PATH] [--expected-limits JSON | --expected-limits-file PATH] [--review-queue-json | --review-queue-markdown] (otherwise read evidence from stdin)';
 
 function parseOptions(args) {
   const [expectedUrl, expectedHead, expectedBase, ...flags] = args;
   if (!expectedUrl || !expectedHead || !expectedBase) fail(usage);
-  const options = { expectedUrl, expectedHead, expectedBase, queueJson: false };
+  const options = { expectedUrl, expectedHead, expectedBase, queueJson: false, queueMarkdown: false };
   for (let i = 0; i < flags.length; i++) {
     const flag = flags[i];
-    if (flag === '--review-queue-json' && !options.queueJson) {
-      options.queueJson = true;
+    if (flag === '--review-queue-json' || flag === '--review-queue-markdown') {
+      if (options.queueJson || options.queueMarkdown) fail(usage);
+      options.queueJson = flag === '--review-queue-json';
+      options.queueMarkdown = flag === '--review-queue-markdown';
       continue;
     }
     const key = flag === '--evidence-file' ? 'evidenceFile'
@@ -35,7 +37,7 @@ function parseOptions(args) {
     options[key] = value;
   }
   const hasInline = Object.hasOwn(options, 'rawLimits');
-  if ((hasInline && options.limitsFile) || (options.queueJson && !hasInline && !options.limitsFile)) fail(usage);
+  if ((hasInline && options.limitsFile) || ((options.queueJson || options.queueMarkdown) && !hasInline && !options.limitsFile)) fail(usage);
   return options;
 }
 
@@ -143,8 +145,26 @@ function verify(record, expectedUrl, expectedHead, expectedBase, expectedLimits)
   return `${record.reportedFiles} confirmed report(s); review the findings.`;
 }
 
+function renderChecklist(record, url, head, base) {
+  // Only render independently checked identity and validated aggregate fields.
+  const lines = [
+    '# Offline audit review checklist', '',
+    `Pull request: ${url}`, `Head: ${head}`, `Base: ${base}`, '',
+    `Changed: ${record.changedFiles}; eligible: ${record.eligibleFiles}; skipped: ${record.skippedFiles}; confirmed reports: ${record.reportedFiles}`, '',
+    'Recorded limits match the supplied trusted limits; authenticity and comment existence not verified.',
+    'This is not a security pass or proof of human review. Keep the trusted originating workflow run separately.', '',
+  ];
+  if (record.eligibleFiles === 0) {
+    lines.push('No eligible files; no audit performed. Review the intended scope if source was expected.');
+  } else {
+    lines.push('Review the evidence, impact, recommended fix and regression test in each report:', '',
+      ...record.reportCommentIds.map(id => `- [ ] Review [report ${id}](${url}#issuecomment-${id})`));
+  }
+  return lines.join('\n');
+}
+
 try {
-  const { expectedUrl, expectedHead, expectedBase, queueJson, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
+  const { expectedUrl, expectedHead, expectedBase, queueJson, queueMarkdown, rawLimits, limitsFile, evidenceFile } = parseOptions(process.argv.slice(2));
   const expectedLimits = limitsFile
     ? parseExpectedLimits(await readLocalFile(limitsFile, 4096, 'Invalid trusted limits.'))
     : rawLimits !== undefined ? parseExpectedLimits(rawLimits) : undefined;
@@ -165,6 +185,8 @@ try {
       trustedLimitsMatched: true, authenticityVerified: false, vulnerabilityStatus: 'not_assessed',
       reports: record.reportCommentIds.map(commentId => ({ commentId, url: expectedUrl + '#issuecomment-' + commentId })),
     }));
+  } else if (queueMarkdown) {
+    console.log(renderChecklist(record, expectedUrl, expectedHead, expectedBase));
   } else {
     console.log(result + policyResult + ' Record checks are not a security pass or proof of authenticity.');
   }

@@ -415,6 +415,52 @@ test('offline review queue JSON projects only validated report links and require
   }
 });
 
+test('offline Markdown review checklist uses verified scope, ordered links and independent policy', () => {
+  const confirmed = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid' });
+  assert.equal(confirmed.status, 0, confirmed.output);
+  const record = confirmed.evidence;
+  const policy = JSON.stringify(record.limits);
+  const flags = ['--expected-limits', policy, '--review-queue-markdown'];
+  const check = (input, args = flags) => verifyRecord(JSON.stringify(input), record.pullRequestUrl, headSha, baseSha, args);
+  const result = check({ ...record, private: 'PRIVATE_CHECKLIST_MARKER', reportCommentIds: [123] });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /# Offline audit review checklist/);
+  assert.ok(result.stdout.includes(`Head: ${headSha}`));
+  assert.ok(result.stdout.includes(`Base: ${baseSha}`));
+  assert.match(result.stdout, /Changed: 4; eligible: 1; skipped: 3; confirmed reports: 1/);
+  assert.ok(result.stdout.includes(`- [ ] Review [report 123](${record.pullRequestUrl}#issuecomment-123)`));
+  assert.match(result.stdout, /authenticity and comment existence not verified/i);
+  assert.match(result.stdout, /not a security pass/i);
+  assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_CHECKLIST_MARKER/);
+
+  const two = { ...record, changedFiles: 5, eligibleFiles: 2, reportedFiles: 2,
+    byExtension: { '.sol': { eligibleFiles: 2, reportedFiles: 2 } },
+    reportCommentIds: [456, 123], providerUsage: { ...record.providerUsage, requestsAttempted: 2 } };
+  const ordered = check(two);
+  assert.equal(ordered.status, 0, ordered.stderr);
+  assert.ok(ordered.stdout.indexOf('#issuecomment-456') < ordered.stdout.indexOf('#issuecomment-123'));
+
+  const empty = runGate({ GITHUB_SERVER_URL: 'https://github.example.invalid',
+    AUDIT_PLAN: JSON.stringify(emptyPlan), AUDIT_RESULT: 'skipped', AUDIT_COVERAGE: '' });
+  assert.equal(empty.status, 0, empty.output);
+  const skipped = check(empty.evidence);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /No eligible files; no audit performed/);
+  assert.doesNotMatch(skipped.stdout, /#issuecomment-|\[ \] Review \[report/);
+
+  for (const rejected of [
+    check(record, ['--review-queue-markdown']),
+    check(record, [...flags, '--review-queue-json']),
+    check(record, [...flags, '--review-queue-markdown']),
+    check({ ...record, reportCommentIds: [0] }),
+    check({ ...record, limits: { ...record.limits, maxAuditFiles: null } }),
+  ]) {
+    assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /Coverage record rejected/);
+  }
+});
+
 test('offline review queue accepts local evidence and trusted policy files without shell redirection', () => {
   const confirmed = runGate();
   assert.equal(confirmed.status, 0, confirmed.output);
