@@ -50,6 +50,8 @@ test('standalone preview uses exactly the same scope policy and pinned scope job
   assert.match(preview, /AUDIT_PLAN: \$\{\{ steps\.preview\.outputs\.audit-plan \}\}/);
   assert.match(preview, /EXPECTED_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
   assert.match(preview, /EXPECTED_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
+  assert.match(preview, /id: verify\n        if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.match(preview, /PREVIEW_OUTCOME: \$\{\{ steps\.preview\.outcome \}\}/);
 });
 
 test('standalone preview is a read-only PR workflow with no provider credentials, audit jobs, or PR checkout', () => {
@@ -87,7 +89,7 @@ function runScope(rawPlan, overrides = {}) {
       input: script.replace(/^ {10}/gm, ''),
       env: {
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-        EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha, AUDIT_PLAN: rawPlan,
+        EXPECTED_HEAD: headSha, EXPECTED_BASE: baseSha, AUDIT_PLAN: rawPlan, PREVIEW_OUTCOME: 'success',
         AUDIT_MAX_FILES: '25', AUDIT_MAX_SOURCE_BYTES: '65536',
         AUDIT_MAX_TOTAL_SOURCE_BYTES: '262144', AUDIT_REQUIRE_ELIGIBLE_FILES: 'false',
         GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...overrides,
@@ -186,5 +188,48 @@ test('scope gate fails closed before audit when revision, policy or counts contr
     assert.equal(result.summary, '', label);
     assert.match(result.logs, /Scope plan verification failed:/, label);
     assert.doesNotMatch(result.logs, /do-not-echo/, label);
+  }
+});
+
+test('scope gate explains reconciled policy rejections without publishing an accepted plan', () => {
+  const overLimit = { ...plan, maxAuditFiles: 1, eligibleFiles: 2, skippedFiles: 1,
+    skippedByReason: { removed: 0, unsupported: 1, excluded: 0 },
+    byExtension: { '.sol': { eligibleFiles: 2 } }, scopeAccepted: false };
+  const empty = { ...plan, eligibleFiles: 0, skippedFiles: 3, byExtension: {},
+    skippedByReason: { removed: 0, unsupported: 1, excluded: 2 },
+    requireEligibleFiles: true, scopeAccepted: false };
+  for (const [label, rejected, overrides, guidance] of [
+    ['file limit', overLimit, { AUDIT_MAX_FILES: '1' }, /Split the pull request/],
+    ['empty scope', empty, { AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' }, /Review the approved path filters/],
+  ]) {
+    const result = runScope(JSON.stringify({ ...rejected, unexpected: 'do-not-echo' }), {
+      PREVIEW_OUTCOME: 'failure', ...overrides,
+    });
+    assert.notEqual(result.status, 0, label);
+    assert.equal(result.output, '', label);
+    assert.match(result.summary, /Reconciled rejected scope/, label);
+    assert.match(result.summary, guidance, label);
+    assert.match(result.summary, /No audit coverage/, label);
+    assert.doesNotMatch(result.summary + result.logs, /do-not-echo/, label);
+  }
+});
+
+test('scope gate never trusts inconsistent rejection evidence or a failed accepted preview', () => {
+  const empty = { ...plan, eligibleFiles: 0, skippedFiles: 3, byExtension: {},
+    skippedByReason: { removed: 0, unsupported: 1, excluded: 2 },
+    requireEligibleFiles: true, scopeAccepted: false };
+  for (const [label, candidate, overrides] of [
+    ['failed accepted plan', plan, { PREVIEW_OUTCOME: 'failure' }],
+    ['success rejected plan', empty, { AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' }],
+    ['stale rejection', { ...empty, headSha: baseSha }, { PREVIEW_OUTCOME: 'failure', AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' }],
+    ['contradictory rejection', { ...plan, scopeAccepted: false }, { PREVIEW_OUTCOME: 'failure' }],
+    ['inconsistent counts', { ...empty, skippedFiles: 2 }, { PREVIEW_OUTCOME: 'failure', AUDIT_REQUIRE_ELIGIBLE_FILES: 'true' }],
+    ['unknown outcome', plan, { PREVIEW_OUTCOME: 'skipped' }],
+    ['missing outcome', plan, { PREVIEW_OUTCOME: '' }],
+  ]) {
+    const result = runScope(JSON.stringify(candidate), overrides);
+    assert.notEqual(result.status, 0, label);
+    assert.equal(result.output, '', label);
+    assert.equal(result.summary, '', label);
   }
 });

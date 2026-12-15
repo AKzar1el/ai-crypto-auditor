@@ -190,10 +190,11 @@ function runGuardedWorkflow(overrides = {}, provider = 'gemini', accessAllowed =
   const inputs = workflowInputs(policy);
   const preview = invokeBundle({ ...inputs, 'INPUT_SCOPE-PREVIEW': 'true' });
   assert.deepEqual(preview.calls, listing);
-  // GitHub skips the verifier if the action step failed. Never forward a raw plan.
-  const verified = preview.status === 0 ? runWorkflowGate('AUDIT_SCOPE_JS', policy, {
+  // The verifier runs after a failed preview for diagnostic evidence only.
+  const verified = runWorkflowGate('AUDIT_SCOPE_JS', policy, {
     AUDIT_PLAN: JSON.stringify(preview.outputs['audit-plan']),
-  }) : null;
+    PREVIEW_OUTCOME: preview.status === 0 ? 'success' : 'failure',
+  });
   const accepted = verified?.status === 0;
   if (accepted) assert.ok(verified.output.startsWith('plan='), verified.logs);
   const plan = accepted ? JSON.parse(verified.output.slice('plan='.length)) : null;
@@ -325,14 +326,17 @@ test('copy-ready workflow confirms empty scope without running the bundled audit
   assert.deepEqual(evidence.reportCommentIds, []);
 });
 
-test('copy-ready workflow rejects an empty required scope without running the bundled audit', () => {
-  const { preview, verified, plan, audit, gate } = runGuardedWorkflow({
+test('copy-ready workflow reconciles an empty required scope without running the bundled audit', () => {
+  const { preview, verified, plan, selection, audit, gate } = runGuardedWorkflow({
     AUDIT_INCLUDE_PATHS: 'missing/*', AUDIT_REQUIRE_ELIGIBLE_FILES: 'true',
   });
   assert.equal(preview.status, 1, preview.stdout);
   assert.equal(preview.outputs['audit-plan'].scopeAccepted, false);
-  assert.equal(verified, null);
+  assert.equal(verified.status, 1, verified.logs);
+  assert.equal(verified.output, '');
+  assert.match(verified.logs, /Review the approved path filters/);
   assert.equal(plan, null);
+  assert.equal(selection, null);
   assert.equal(audit, null);
   assert.equal(gate.status, 1, gate.logs);
   assert.equal(gate.output, '');
