@@ -41,10 +41,12 @@ jobs:
           require-eligible-files: ${{ env.AUDIT_REQUIRE_ELIGIBLE_FILES }}
       - name: Verify scope plan before provider access
         id: verify
+        if: ${{ !cancelled() }}
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
           AUDIT_PLAN: ${{ steps.preview.outputs.audit-plan }}
+          PREVIEW_OUTCOME: ${{ steps.preview.outcome }}
         run: |
           node <<'AUDIT_SCOPE_JS'
           const env = process.env;
@@ -78,9 +80,9 @@ jobs:
           let plan;
           try { plan = JSON.parse(env.AUDIT_PLAN); }
           catch { fail('Missing or malformed scope plan.'); }
-          if (!isObject(plan) || plan.scopeAccepted !== true
+          if (!isObject(plan) || typeof plan.scopeAccepted !== 'boolean'
               || plan.headSha !== env.EXPECTED_HEAD || plan.baseSha !== env.EXPECTED_BASE) {
-            fail('Plan was rejected or did not match the pull request revision.');
+            fail('Plan was invalid or did not match the pull request revision.');
           }
           if (plan.maxAuditFiles !== maxAuditFiles || plan.maxSourceBytes !== maxSourceBytes
               || plan.maxTotalSourceBytes !== maxTotalSourceBytes || plan.requireEligibleFiles !== requireEligibleFiles) {
@@ -95,10 +97,6 @@ jobs:
               || skipKeys.reduce((total, key) => total + plan.skippedByReason[key], 0) !== plan.skippedFiles) {
             fail('Plan counts were missing or inconsistent.');
           }
-          if ((maxAuditFiles !== null && plan.eligibleFiles > maxAuditFiles)
-              || (requireEligibleFiles && plan.eligibleFiles === 0)) {
-            fail('Accepted plan contradicted the configured eligibility policy.');
-          }
           const allowedExtensions = new Set(['.sol', '.rs', '.go', '.ts', '.js', '.move', '.py']);
           if (!isObject(plan.byExtension)) fail('Missing per-extension scope counts.');
           const entries = Object.entries(plan.byExtension);
@@ -106,6 +104,39 @@ jobs:
                 && isObject(counts) && isCount(counts.eligibleFiles) && counts.eligibleFiles > 0)
               || entries.reduce((total, [, counts]) => total + counts.eligibleFiles, 0) !== plan.eligibleFiles) {
             fail('Per-extension scope counts were inconsistent.');
+          }
+          const overLimit = maxAuditFiles !== null && plan.eligibleFiles > maxAuditFiles;
+          const emptyRejected = requireEligibleFiles && plan.eligibleFiles === 0;
+          const accepted = !overLimit && !emptyRejected;
+          if (plan.scopeAccepted !== accepted) {
+            fail('Plan contradicted the configured eligibility policy.');
+          }
+          if (env.PREVIEW_OUTCOME !== (accepted ? 'success' : 'failure')) {
+            fail('Preview outcome did not match the verified scope policy.');
+          }
+          if (!accepted) {
+            // A reconciled rejection is diagnostic only: never publish the accepted plan output.
+            const reason = overLimit ? 'Eligible files exceed the configured maximum.'
+              : 'Required eligible files were not found.';
+            const guidance = overLimit
+              ? 'Split the pull request into smaller reviewable changes within the approved file limit.'
+              : 'Review the approved path filters and supported extensions if an audit was expected.';
+            if (env.GITHUB_STEP_SUMMARY) {
+              const lines = [
+                '## Reconciled rejected scope', '', reason, '',
+                '| Measure | Count |', '| --- | ---: |',
+                '| Eligible files | ' + plan.eligibleFiles + ' |',
+                '| Maximum eligible files | ' + (maxAuditFiles ?? 'Not configured') + ' |',
+                '| Removed | ' + plan.skippedByReason.removed + ' |',
+                '| Unsupported | ' + plan.skippedByReason.unsupported + ' |',
+                '| Excluded | ' + plan.skippedByReason.excluded + ' |', '',
+                guidance, '',
+                'No audit coverage or accepted plan was published. Do not weaken the policy to pass the check.', '',
+              ];
+              try { require('node:fs').appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n', 'utf8'); }
+              catch { console.warn('Unable to write the rejected scope summary.'); }
+            }
+            fail(reason + ' ' + guidance);
           }
           // Forward only the validated scope contract, not arbitrary fields from the action output.
           const verified = {
