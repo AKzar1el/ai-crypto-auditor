@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Preview audit scope
         id: preview
-        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
+        uses: AKzar1el/ai-crypto-auditor@3ae169b861aadeda2ab2b7d2d1db77770fe7e1e9
         with:
           scope-preview: 'true'
           include-paths: ${{ env.AUDIT_INCLUDE_PATHS }}
@@ -227,7 +227,7 @@ jobs:
           AUDIT_MODEL_JS
       - name: Run AI audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
+        uses: AKzar1el/ai-crypto-auditor@3ae169b861aadeda2ab2b7d2d1db77770fe7e1e9
         with:
           api-provider: ${{ steps.provider.outputs.provider }}
           api-key: ${{ secrets[steps.provider.outputs.secret] }}

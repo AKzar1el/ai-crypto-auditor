@@ -1,5 +1,5 @@
-import core from '@actions/core';
-import github from '@actions/github';
+import * as core from '@actions/core';
+import * as github from '@actions/github';
 import { createHash } from 'node:crypto';
 
 const AUDIT_INSTRUCTIONS = `You are an expert Web3 smart contract security auditor.

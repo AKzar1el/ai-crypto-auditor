@@ -1,5 +1,6 @@
 # AI Crypto Auditor GitHub Action 🛡️
 
+[![CI](https://github.com/AKzar1el/ai-crypto-auditor/actions/workflows/test.yml/badge.svg)](https://github.com/AKzar1el/ai-crypto-auditor/actions/workflows/test.yml)
 [![Marketplace](https://img.shields.io/badge/GitHub-Marketplace-blue?logo=github)](https://github.com/marketplace/actions/ai-crypto-auditor)
 [![Release](https://img.shields.io/github/v/release/AKzar1el/ai-crypto-auditor)](https://github.com/AKzar1el/ai-crypto-auditor/releases)
 [![License](https://img.shields.io/github/license/AKzar1el/ai-crypto-auditor)](https://github.com/AKzar1el/ai-crypto-auditor/blob/main/LICENSE)
@@ -27,6 +28,8 @@ The action asks every supported provider to return review-ready Markdown finding
 This is an illustrative finding, not the result of a live audit. The provider is instructed to distinguish evidence from hypotheses, avoid invented line numbers and explicitly report when it identifies no supported findings. The action adds a single-file scope disclaimer independently of the provider's text. Reviewers must validate the findings and run the recommended tests themselves; a report with no findings is not a security pass.
 
 ## How It Works
+The bundled Action uses the Node.js 24 runtime. Use a compatible GitHub Actions runner. The offline evidence verifier remains dependency-free and supports Node 20 or later.
+
 When a Pull Request is opened or updated, this Action scans the eligible changed files and requests a security audit from the configured AI provider. It then posts review findings directly as comments on the Pull Request.
 
 If an audit fails for an individual file (including retrieval errors, provider errors, or empty AI responses), the action continues auditing the remaining eligible files and then fails the workflow step. A partial audit is not reported as a successful run.
@@ -195,7 +198,7 @@ jobs:
     steps:
       - name: Run AI Audit
         id: audit
-        uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
+        uses: AKzar1el/ai-crypto-auditor@3ae169b861aadeda2ab2b7d2d1db77770fe7e1e9
         with:
           api-provider: gemini
           api-key: ${{ secrets.GEMINI_API_KEY }}
@@ -221,7 +224,7 @@ Before enabling an audit, run this step on a pull request with `contents: read` 
 ```yaml
 - name: Preview audit scope
   id: scope
-  uses: AKzar1el/ai-crypto-auditor@2783d3d1a33b819a7c98cce1a700726359e88d51
+  uses: AKzar1el/ai-crypto-auditor@3ae169b861aadeda2ab2b7d2d1db77770fe7e1e9
   with:
     scope-preview: 'true'
     include-paths: 'contracts/approved/*,scripts/trading/*'
@@ -337,7 +340,7 @@ If the audit job fails but emits a consistent partial result for the expected PR
 
 Pull requests are welcome! Let's make Web3 safer, one commit at a time.
 
-Run `pnpm test` before submitting changes. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and synthetic provider responses. They verify accepted and rejected scope previews, provider-specific routing, authentication and request/response shapes for all six supported providers, and confirmed audit coverage without real credentials, source disclosure or paid API calls. They do not establish live provider availability or model compatibility. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
+Use Node.js 24 and run `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run build`, and `pnpm test` before submitting changes. Develop against the committed lockfile; only the Action bundle and its license notices belong in `dist/`. The executable-bundle smoke tests also run the checked-in `dist/index.js` with real Actions SDK event, output and summary files, a loopback-only fake GitHub API, and synthetic provider responses. They verify accepted and rejected scope previews, provider-specific routing, authentication and request/response shapes for all six supported providers, and confirmed audit coverage without real credentials, source disclosure or paid API calls. They do not establish live provider availability or model compatibility. Run just these scenarios with `node --test tests/bundled-action.test.mjs`.
 
 The same smoke suite exercises the guarded example's actual scope and coverage verification scripts around the bundled action, using the example's shared scope settings. It checks confirmed report evidence, intentionally skipped empty scopes, rejected required scopes, and incomplete coverage caused by a per-file byte limit. These are local workflow-contract tests with synthetic GitHub and provider fixtures, not a live GitHub Actions run.
 

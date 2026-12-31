@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import githubSdk from '@actions/github';
+import * as githubSdk from '@actions/github';
 
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const imports = "import core from '@actions/core';\nimport github from '@actions/github';\nimport { createHash } from 'node:crypto';\n";
+const imports = "import * as core from '@actions/core';\nimport * as github from '@actions/github';\nimport { createHash } from 'node:crypto';\n";
 assert.ok(source.startsWith(imports));
 // Execute the real action with injected imports, without loading SDKs or credentials.
 const action = new vm.Script(source.slice(imports.length), { filename: 'src/index.js' });

@@ -1,19 +1,24 @@
 {
   "name": "ai-crypto-auditor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AI smart contract auditor GitHub Action",
   "main": "dist/index.js",
   "type": "module",
   "scripts": {
-    "build": "ncc build src/index.js -o dist --minify",
+    "build": "ncc build src/index.js -o dist --minify --license licenses.txt",
     "test": "node --test"
   },
   "dependencies": {
-    "@actions/core": "^1.11.1",
-    "@actions/github": "^6.0.0"
+    "@actions/core": "3.0.1",
+    "@actions/github": "9.1.1"
   },
   "devDependencies": {
-    "@vercel/ncc": "^0.38.3"
+    "@vercel/ncc": "0.45.1"
   },
-  "packageManager": "pnpm@10.12.2+sha512.a32540185b964ee30bb4e979e405adc6af59226b438ee4cc19f9e8773667a66d302f5bfee60a39d3cac69e35e4b96e708a71dd002b7e9359c4112a1722ac323f"
+  "packageManager": "pnpm@10.12.2+sha512.a32540185b964ee30bb4e979e405adc6af59226b438ee4cc19f9e8773667a66d302f5bfee60a39d3cac69e35e4b96e708a71dd002b7e9359c4112a1722ac323f",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  }
 }
